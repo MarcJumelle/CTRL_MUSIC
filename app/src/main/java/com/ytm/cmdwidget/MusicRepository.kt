@@ -59,7 +59,11 @@ data class PlaybackSnapshot(
     val pillColor: Int,
     val trackKey: String,
     val videoId: String?,
-    val cover: Bitmap?
+    val cover: Bitmap?,
+    val positionMs: Long = 0L,
+    val durationMs: Long = 0L,
+    val positionUpdatedAtMs: Long = 0L,
+    val sourcePackage: String = TrackConstants.YTM_PACKAGE
 )
 
 data class WidgetUiState(
@@ -111,6 +115,10 @@ object MusicRepository {
     private val KEY_NOW_COVER_VERSION = longPreferencesKey("now_cover_version")
     private val KEY_NOW_COVER_SOURCE = stringPreferencesKey("now_cover_source")
     private val KEY_NOW_ITUNES_ATTEMPTED_KEY = stringPreferencesKey("now_itunes_attempted_key")
+    private val KEY_NOW_POSITION_MS = longPreferencesKey("now_position_ms")
+    private val KEY_NOW_DURATION_MS = longPreferencesKey("now_duration_ms")
+    private val KEY_NOW_POSITION_UPDATED_AT = longPreferencesKey("now_position_updated_at")
+    private val KEY_NOW_SOURCE_PACKAGE = stringPreferencesKey("now_source_package")
 
     private val KEY_LAUNCHED_KEY = stringPreferencesKey("launched_track_key")
     private val KEY_LAUNCHED_VIDEO_ID = stringPreferencesKey("launched_video_id")
@@ -134,7 +142,11 @@ object MusicRepository {
         val pendingDislike: PendingDislike?,
         val slotsJson: String?,
         val slotsVersion: Long,
-        val isRefreshing: Boolean
+        val isRefreshing: Boolean,
+        val positionMs: Long,
+        val durationMs: Long,
+        val positionUpdatedAtMs: Long,
+        val sourcePackage: String
     )
 
     private sealed class ItunesSearchResult {
@@ -198,7 +210,11 @@ object MusicRepository {
                     pendingDislike = pending,
                     slotsJson = prefs[KEY_CURRENT_SLOTS_JSON],
                     slotsVersion = prefs[KEY_SLOTS_VERSION] ?: 0L,
-                    isRefreshing = prefs[KEY_IS_REFRESHING] ?: false
+                    isRefreshing = prefs[KEY_IS_REFRESHING] ?: false,
+                    positionMs = prefs[KEY_NOW_POSITION_MS] ?: 0L,
+                    durationMs = prefs[KEY_NOW_DURATION_MS] ?: 0L,
+                    positionUpdatedAtMs = prefs[KEY_NOW_POSITION_UPDATED_AT] ?: 0L,
+                    sourcePackage = prefs[KEY_NOW_SOURCE_PACKAGE] ?: TrackConstants.YTM_PACKAGE
                 )
             }
             .distinctUntilChanged()
@@ -243,7 +259,11 @@ object MusicRepository {
             pillColor = derivePillColor(resolvedAmbient),
             trackKey = raw.trackKey,
             videoId = raw.videoId,
-            cover = cover
+            cover = cover,
+            positionMs = raw.positionMs,
+            durationMs = raw.durationMs,
+            positionUpdatedAtMs = raw.positionUpdatedAtMs,
+            sourcePackage = raw.sourcePackage
         )
 
         return WidgetUiState(
@@ -262,7 +282,10 @@ object MusicRepository {
         title: String,
         artist: String,
         playing: Boolean,
-        coverUpdate: CoverUpdate = CoverUpdate.Keep
+        coverUpdate: CoverUpdate = CoverUpdate.Keep,
+        positionMs: Long = 0L,
+        durationMs: Long = 0L,
+        sourcePackage: String = TrackConstants.YTM_PACKAGE
     ): Boolean = withContext(Dispatchers.IO) {
         val ctx = appContext(context)
         val safeTitle = title.ifBlank { TrackConstants.DEFAULT_TITLE }
@@ -401,15 +424,34 @@ object MusicRepository {
                 }
             }
 
+            val safeDuration = durationMs.coerceAtLeast(0L)
+            val safePosition = if (safeDuration > 0L) positionMs.coerceIn(0L, safeDuration) else positionMs.coerceAtLeast(0L)
+            val safeSource = sourcePackage.ifBlank { TrackConstants.YTM_PACKAGE }
+            val prevDuration = prefs[KEY_NOW_DURATION_MS] ?: 0L
+            val prevPosition = prefs[KEY_NOW_POSITION_MS] ?: 0L
+            val prevUpdatedAt = prefs[KEY_NOW_POSITION_UPDATED_AT] ?: 0L
+            val prevPlaying = prefs[KEY_NOW_PLAYING] ?: false
+            val prevSource = prefs[KEY_NOW_SOURCE_PACKAGE] ?: TrackConstants.YTM_PACKAGE
+            val estimatedPrevPos = TrackUtils.computeLivePositionMs(
+                positionMs = prevPosition,
+                durationMs = prevDuration,
+                updatedAtMs = prevUpdatedAt,
+                isPlaying = prevPlaying,
+                nowMs = nowMs
+            )
+            val positionJumped = safeDuration > 0L && kotlin.math.abs(estimatedPrevPos - safePosition) >= 5_000L
+            val timingChanged = prevDuration != safeDuration || prevSource != safeSource || positionJumped || prevPlaying != playing || trackChanged
+
             val changed = prevKey != normKey ||
                 prevVideoId != resolvedVideoId ||
                 prevCoverSource != newCoverSource ||
                 prefs[KEY_NOW_TITLE] != safeTitle ||
                 prefs[KEY_NOW_ARTIST] != safeArtist ||
-                prefs[KEY_NOW_PLAYING] != playing ||
+                prevPlaying != playing ||
                 prefs[KEY_NOW_AMBIENT] != newAmbient ||
                 prevAmbientVersion != newAmbientVersion ||
-                prefs[KEY_NOW_COVER_VERSION] != newCoverVersion
+                prefs[KEY_NOW_COVER_VERSION] != newCoverVersion ||
+                timingChanged
 
             if (changed || prevAttemptedKey != newAttemptedKey || consumedLaunch) {
                 ctx.dataStore.edit { editPrefs ->
@@ -422,6 +464,10 @@ object MusicRepository {
                         editPrefs[KEY_NOW_TRACK_KEY] = normKey
                         editPrefs[KEY_NOW_COVER_VERSION] = newCoverVersion
                         editPrefs[KEY_NOW_COVER_SOURCE] = newCoverSource
+                        editPrefs[KEY_NOW_POSITION_MS] = safePosition
+                        editPrefs[KEY_NOW_DURATION_MS] = safeDuration
+                        editPrefs[KEY_NOW_POSITION_UPDATED_AT] = nowMs
+                        editPrefs[KEY_NOW_SOURCE_PACKAGE] = safeSource
                         if (resolvedVideoId != null) {
                             editPrefs[KEY_NOW_VIDEO_ID] = resolvedVideoId
                         } else {

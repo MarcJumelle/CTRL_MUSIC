@@ -187,18 +187,19 @@ object DotMatrixRenderer {
         maxWidthDp: Float,
         textColor: Int,
         offDotColor: Int = 0x00000000,
-        preserveAccents: Boolean = true
+        preserveAccents: Boolean = true,
+        dotDensity: DotDensity = DotDensity.NORMAL
     ): Bitmap {
         val density = context.resources.displayMetrics.density
-        val cacheKey = "$rawText|$maxWidthDp|$density|$textColor|$offDotColor|$preserveAccents"
+        val cacheKey = "$rawText|$maxWidthDp|$density|$textColor|$offDotColor|$preserveAccents|${dotDensity.id}"
         bitmapCache.get(cacheKey)?.let { cached ->
             if (!cached.isRecycled) return cached
         }
         val allGlyphs = toGlyphs(rawText, preserveAccents)
 
         val maxWidthPx = (maxWidthDp * density).toInt().coerceAtLeast(1)
-        val dotPx = ceil(density * 1.18f).toInt().coerceAtLeast(2)
-        val gapPx = ceil(density * 0.55f).toInt().coerceAtLeast(1)
+        val dotPx = ceil(density * dotDensity.dotScale).toInt().coerceAtLeast(2)
+        val gapPx = ceil(density * dotDensity.gapScale).toInt().coerceAtLeast(1)
         val cellPx = dotPx + gapPx
         val charSpacingPx = dotPx + gapPx * 2
 
@@ -301,6 +302,71 @@ object DotMatrixRenderer {
             }
 
             cursorX += singleCharWidthPx + charSpacingPx
+        }
+
+        bitmapCache.put(cacheKey, bitmap)
+        return bitmap
+    }
+
+    @Synchronized
+    fun renderProgressBarBitmap(
+        context: Context,
+        widthDp: Float,
+        progress: Float,
+        accentColor: Int,
+        offDotColor: Int = 0x26FFFFFF,
+        dotDensity: DotDensity = DotDensity.NORMAL
+    ): Bitmap {
+        val density = context.resources.displayMetrics.density
+        val clamped = progress.coerceIn(0f, 1f)
+        val widthPx = (widthDp.coerceAtLeast(48f) * density).toInt().coerceAtLeast(24)
+        val heightPx = (density * 7.5f).toInt().coerceAtLeast(6)
+
+        val baseStep = density * when (dotDensity) {
+            DotDensity.COMPACT -> 3.6f
+            DotDensity.NORMAL -> 4.6f
+            DotDensity.SPACED -> 5.8f
+        }
+        val dotCount = (widthPx / baseStep).toInt().coerceIn(8, 80)
+        val activeIndex = if (clamped <= 0f) -1 else ((clamped * (dotCount - 1)).toInt()).coerceIn(0, dotCount - 1)
+        val cacheKey = "prog|$widthPx|$heightPx|$dotCount|$activeIndex|$accentColor|$offDotColor"
+        bitmapCache.get(cacheKey)?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
+
+        val bitmap = Bitmap.createBitmap(widthPx, heightPx, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        val onPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = accentColor
+            style = Paint.Style.FILL
+        }
+        val offPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = offDotColor
+            style = Paint.Style.FILL
+        }
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = (accentColor and 0x00FFFFFF) or 0x4D000000
+            style = Paint.Style.FILL
+        }
+
+        val cy = heightPx / 2f
+        val headRadius = (heightPx * 0.36f).coerceAtLeast(2f)
+        val onRadius = (headRadius * 0.62f).coerceAtLeast(1.2f)
+        val offRadius = (headRadius * 0.44f).coerceAtLeast(1f)
+        val pad = headRadius + 1f
+        val usableWidth = (widthPx - pad * 2f).coerceAtLeast(1f)
+
+        for (i in 0 until dotCount) {
+            val frac = if (dotCount == 1) 0f else i.toFloat() / (dotCount - 1).toFloat()
+            val cx = pad + frac * usableWidth
+            when {
+                i == activeIndex -> {
+                    canvas.drawCircle(cx, cy, headRadius * 1.25f, glowPaint)
+                    canvas.drawCircle(cx, cy, headRadius, onPaint)
+                }
+                i < activeIndex -> canvas.drawCircle(cx, cy, onRadius, onPaint)
+                else -> canvas.drawCircle(cx, cy, offRadius, offPaint)
+            }
         }
 
         bitmapCache.put(cacheKey, bitmap)

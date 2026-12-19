@@ -79,6 +79,20 @@ object YtmPlaybackController {
         }.getOrNull()
     }
 
+    fun findActivePlayerController(
+        context: Context,
+        listenerServiceClass: Class<*> = MusicListenerService::class.java
+    ): MediaController? {
+        if (!isNotificationListenerEnabled(context)) return null
+        val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
+            ?: return null
+        val component = ComponentName(context, listenerServiceClass)
+        val config = WidgetConfigStore.get(context)
+        return runCatching {
+            MusicListenerService.pickBestController(msm.getActiveSessions(component), config)
+        }.getOrNull()
+    }
+
     fun getAvailableBackgroundStrategies(
         controller: MediaController,
         videoId: String?

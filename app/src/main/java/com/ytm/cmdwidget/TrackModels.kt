@@ -174,4 +174,40 @@ object TrackUtils {
         }
         return candidates.take(count)
     }
+
+    fun formatDurationMs(ms: Long): String {
+        val totalSec = (ms.coerceAtLeast(0L) / 1000L)
+        val hours = totalSec / 3600L
+        val minutes = (totalSec % 3600L) / 60L
+        val seconds = totalSec % 60L
+        return if (hours > 0L) {
+            String.format(Locale.ROOT, "%d:%02d:%02d", hours, minutes, seconds)
+        } else {
+            String.format(Locale.ROOT, "%d:%02d", minutes, seconds)
+        }
+    }
+
+    fun computeLivePositionMs(
+        positionMs: Long,
+        durationMs: Long,
+        updatedAtMs: Long,
+        isPlaying: Boolean,
+        nowMs: Long = System.currentTimeMillis()
+    ): Long {
+        if (durationMs <= 0L) return 0L
+        val safeBase = positionMs.coerceIn(0L, durationMs)
+        if (!isPlaying || updatedAtMs <= 0L) return safeBase
+        val elapsed = (nowMs - updatedAtMs).coerceAtLeast(0L)
+        return (safeBase + elapsed).coerceIn(0L, durationMs)
+    }
+
+    fun shortSourceLabel(packageName: String): String = when (packageName) {
+        TrackConstants.YTM_PACKAGE -> "YTM"
+        "com.spotify.music" -> "SPOTIFY"
+        "deezer.android.app" -> "DEEZER"
+        "org.videolan.vlc" -> "VLC"
+        "com.maxmpz.audioplayer" -> "POWERAMP"
+        "com.apple.android.music" -> "APPLE"
+        else -> packageName.substringAfterLast('.').uppercase(Locale.ROOT).take(8).ifBlank { "AUDIO" }
+    }
 }

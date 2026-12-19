@@ -59,11 +59,66 @@ data class DeezerTrackHit(
     val coverUrl: String?
 )
 
+enum class ThemePreset(
+    val id: String,
+    val label: String,
+    val accentArgb: Int,
+    val accentTextArgb: Int
+) {
+    CTRL_GREEN("ctrl_green", "CTRL VERT", 0xFF38B05A.toInt(), 0xFF46C96B.toInt()),
+    CRT_AMBER("crt_amber", "AMBRE CRT", 0xFFE69A19.toInt(), 0xFFFBBF24.toInt()),
+    NOTHING_WHITE("nothing_white", "NOTHING", 0xFFDADADA.toInt(), 0xFFF5F5F5.toInt()),
+    MATRIX_CYAN("matrix_cyan", "CYAN", 0xFF06B6D4.toInt(), 0xFF22D3EE.toInt()),
+    CRIMSON_RED("crimson_red", "CRAMOISI", 0xFFDC4C58.toInt(), 0xFFF87171.toInt());
+
+    companion object {
+        fun fromId(raw: String?): ThemePreset =
+            values().firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: CTRL_GREEN
+    }
+}
+
+enum class DotDensity(
+    val id: String,
+    val label: String,
+    val dotScale: Float,
+    val gapScale: Float
+) {
+    COMPACT("compact", "DENSE", 1.05f, 0.38f),
+    NORMAL("normal", "NORMAL", 1.18f, 0.55f),
+    SPACED("spaced", "AÉRÉ", 1.24f, 0.80f);
+
+    companion object {
+        fun fromId(raw: String?): DotDensity =
+            values().firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: NORMAL
+    }
+}
+
+enum class PlayerSourceMode(val id: String, val label: String) {
+    YTM_ONLY("ytm_only", "YTM SEUL"),
+    ALL_MEDIA("all_media", "TOUT LECTEUR"),
+    CUSTOM("custom", "SÉLECTION");
+
+    companion object {
+        fun fromId(raw: String?): PlayerSourceMode =
+            values().firstOrNull { it.id.equals(raw, ignoreCase = true) } ?: YTM_ONLY
+    }
+}
+
+data class KnownPlayer(
+    val packageName: String,
+    val label: String
+)
+
 data class WidgetConfig(
     val styles: List<StyleConfig> = WidgetConfigStore.DEFAULT_STYLES,
     val seeds: List<SeedTrack> = emptyList(),
     val preserveDotAccents: Boolean = true,
-    val dynamicAppTint: Boolean = false
+    val dynamicAppTint: Boolean = false,
+    val themePreset: ThemePreset = ThemePreset.CTRL_GREEN,
+    val dotDensity: DotDensity = DotDensity.NORMAL,
+    val showOffDots: Boolean = true,
+    val playerMode: PlayerSourceMode = PlayerSourceMode.YTM_ONLY,
+    val allowedPackages: Set<String> = setOf(TrackConstants.YTM_PACKAGE)
 ) {
     fun enabledStyles(): List<StyleConfig> =
         styles.filter { it.enabled }
@@ -78,6 +133,15 @@ data class WidgetConfig(
         val target = styleId?.takeIf { it.isNotBlank() }
         return seeds.filter { it.styleId?.takeIf { s -> s.isNotBlank() } == target }
             .sortedByDescending { it.addedAt }
+    }
+
+    fun isPackageAllowed(packageName: String?): Boolean {
+        if (packageName.isNullOrBlank()) return false
+        return when (playerMode) {
+            PlayerSourceMode.YTM_ONLY -> packageName == TrackConstants.YTM_PACKAGE
+            PlayerSourceMode.ALL_MEDIA -> true
+            PlayerSourceMode.CUSTOM -> packageName in allowedPackages.ifEmpty { setOf(TrackConstants.YTM_PACKAGE) }
+        }
     }
 }
 
@@ -99,6 +163,15 @@ object WidgetConfigStore {
     private const val MAX_HTTP_BYTES = 512 * 1024
     private const val MAX_IMG_BYTES = 1024 * 1024
     private const val GENRES_CACHE_TTL_MS = 24L * 60L * 60L * 1000L
+
+    val KNOWN_PLAYERS: List<KnownPlayer> = listOf(
+        KnownPlayer(TrackConstants.YTM_PACKAGE, "YouTube Music"),
+        KnownPlayer("com.spotify.music", "Spotify"),
+        KnownPlayer("deezer.android.app", "Deezer"),
+        KnownPlayer("org.videolan.vlc", "VLC"),
+        KnownPlayer("com.maxmpz.audioplayer", "Poweramp"),
+        KnownPlayer("com.apple.android.music", "Apple Music")
+    )
 
     val DEFAULT_STYLES: List<StyleConfig> = listOf(
         StyleConfig("metal", "metal", "METAL", "METAL", true, 0),
@@ -781,9 +854,38 @@ object WidgetConfigStore {
         }
     }
 
+    fun exportCompactQrJson(config: WidgetConfig): String = JSONObject().apply {
+        put("preserveDotAccents", config.preserveDotAccents)
+        put("dynamicAppTint", config.dynamicAppTint)
+        put("themePreset", config.themePreset.id)
+        put("dotDensity", config.dotDensity.id)
+        put("showOffDots", config.showOffDots)
+        put("playerMode", config.playerMode.id)
+        put("allowedPackages", JSONArray(config.allowedPackages.sorted()))
+        put("styles", JSONArray().apply {
+            config.styles.forEach { s ->
+                put(
+                    JSONObject().apply {
+                        put("id", s.id)
+                        put("apiQuery", s.apiQuery)
+                        put("chipLabel", s.chipLabel)
+                        put("badgeLabel", s.badgeLabel)
+                        put("enabled", s.enabled)
+                        put("order", s.order)
+                    }
+                )
+            }
+        })
+    }.toString()
+
     private fun serializeConfig(config: WidgetConfig): JSONObject = JSONObject().apply {
         put("preserveDotAccents", config.preserveDotAccents)
         put("dynamicAppTint", config.dynamicAppTint)
+        put("themePreset", config.themePreset.id)
+        put("dotDensity", config.dotDensity.id)
+        put("showOffDots", config.showOffDots)
+        put("playerMode", config.playerMode.id)
+        put("allowedPackages", JSONArray(config.allowedPackages.sorted()))
         put("styles", JSONArray().apply {
             config.styles.forEach { s ->
                 put(
@@ -871,11 +973,30 @@ object WidgetConfigStore {
             emptyList()
         }
 
+        val allowedArr = obj.optJSONArray("allowedPackages")
+        val allowedSet = if (allowedArr != null && allowedArr.length() > 0) {
+            buildSet {
+                for (i in 0 until allowedArr.length()) {
+                    val pkg = allowedArr.optString(i).trim()
+                    if (pkg.isNotBlank() && pkg.matches(Regex("[a-zA-Z0-9._]+"))) {
+                        add(pkg)
+                    }
+                }
+            }.ifEmpty { setOf(TrackConstants.YTM_PACKAGE) }
+        } else {
+            setOf(TrackConstants.YTM_PACKAGE)
+        }
+
         return WidgetConfig(
             styles = normalizeStyles(styles),
             seeds = seeds,
             preserveDotAccents = obj.optBoolean("preserveDotAccents", true),
-            dynamicAppTint = obj.optBoolean("dynamicAppTint", false)
+            dynamicAppTint = obj.optBoolean("dynamicAppTint", false),
+            themePreset = ThemePreset.fromId(obj.optString("themePreset", ThemePreset.CTRL_GREEN.id)),
+            dotDensity = DotDensity.fromId(obj.optString("dotDensity", DotDensity.NORMAL.id)),
+            showOffDots = obj.optBoolean("showOffDots", true),
+            playerMode = PlayerSourceMode.fromId(obj.optString("playerMode", PlayerSourceMode.YTM_ONLY.id)),
+            allowedPackages = allowedSet
         )
     }
 

@@ -2,13 +2,18 @@ package com.ytm.cmdwidget
 
 import android.content.Context
 import androidx.glance.appwidget.updateAll
+import androidx.work.Constraints
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
+import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import kotlinx.coroutines.CancellationException
+import java.util.concurrent.TimeUnit
 
 class SuggestionsWorker(
     appContext: Context,
@@ -45,6 +50,7 @@ class SuggestionsWorker(
 
     companion object {
         private const val UNIQUE_WORK_NAME = "ytm_suggestions_fetch"
+        private const val UNIQUE_PERIODIC_WORK_NAME = "ytm_suggestions_periodic"
         const val KEY_STYLE = "style"
         const val KEY_FORCE_NETWORK = "force_network"
 
@@ -62,6 +68,29 @@ class SuggestionsWorker(
                 UNIQUE_WORK_NAME,
                 ExistingWorkPolicy.REPLACE,
                 request
+            )
+        }
+
+        /**
+         * Rafraîchissement périodique (toutes les 6 h) autorisé sur tous les réseaux
+         * (données mobiles 4G/5G incluses, sans restriction Wi-Fi), tant que la batterie
+         * n'est pas critique.
+         */
+        fun schedulePeriodic(context: Context) {
+            val constraints = Constraints.Builder()
+                .setRequiredNetworkType(NetworkType.CONNECTED)
+                .setRequiresBatteryNotLow(true)
+                .build()
+
+            val periodicRequest = PeriodicWorkRequestBuilder<SuggestionsWorker>(6, TimeUnit.HOURS)
+                .setConstraints(constraints)
+                .setInputData(workDataOf(KEY_FORCE_NETWORK to true))
+                .build()
+
+            WorkManager.getInstance(context.applicationContext).enqueueUniquePeriodicWork(
+                UNIQUE_PERIODIC_WORK_NAME,
+                ExistingPeriodicWorkPolicy.KEEP,
+                periodicRequest
             )
         }
     }

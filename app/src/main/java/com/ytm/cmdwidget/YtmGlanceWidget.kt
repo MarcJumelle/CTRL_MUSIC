@@ -71,6 +71,11 @@ import kotlin.coroutines.resume
 
 class YtmWidgetReceiver : GlanceAppWidgetReceiver() {
     override val glanceAppWidget: GlanceAppWidget = YtmGlanceWidget()
+
+    override fun onEnabled(context: Context) {
+        super.onEnabled(context)
+        SuggestionsWorker.schedulePeriodic(context)
+    }
 }
 
 class YtmGlanceWidget : GlanceAppWidget() {
@@ -110,8 +115,8 @@ class YtmGlanceWidget : GlanceAppWidget() {
         config: WidgetConfig,
         isCompact: Boolean
     ) {
-        val cmdGreen = Color(0xFF38B05A)
-        val cmdGreenText = Color(0xFF46C96B)
+        val cmdGreen = Color(config.themePreset.accentArgb)
+        val cmdGreenText = Color(config.themePreset.accentTextArgb)
         val textPrimary = Color(0xFFF5F5F5)
         val textMuted = Color(0xFFB4B4B4)
         val cardSurface = Color(state.playback.ambientColor)
@@ -150,7 +155,9 @@ class YtmGlanceWidget : GlanceAppWidget() {
         title: String,
         maxWidthDp: Float,
         textColor: Color,
-        preserveAccents: Boolean
+        preserveAccents: Boolean,
+        showOffDots: Boolean,
+        dotDensity: DotDensity
     ) {
         val context = LocalContext.current
         val density = context.resources.displayMetrics.density
@@ -159,8 +166,9 @@ class YtmGlanceWidget : GlanceAppWidget() {
             rawText = title,
             maxWidthDp = maxWidthDp.coerceAtLeast(80f),
             textColor = textColor.toArgb(),
-            offDotColor = 0x1AFFFFFF,
-            preserveAccents = preserveAccents
+            offDotColor = if (showOffDots) 0x1AFFFFFF else 0x00000000,
+            preserveAccents = preserveAccents,
+            dotDensity = dotDensity
         )
         Image(
             provider = ImageProvider(titleBmp),
@@ -170,6 +178,70 @@ class YtmGlanceWidget : GlanceAppWidget() {
                 .width((titleBmp.width / density).dp)
                 .height((titleBmp.height / density).dp)
         )
+    }
+
+    @Composable
+    private fun DotMatrixProgressRow(
+        playback: PlaybackSnapshot,
+        barWidthDp: Float,
+        accentColor: Color,
+        textMuted: Color,
+        showOffDots: Boolean,
+        dotDensity: DotDensity,
+        showTimestamps: Boolean
+    ) {
+        val context = LocalContext.current
+        val density = context.resources.displayMetrics.density
+        val livePos = TrackUtils.computeLivePositionMs(
+            positionMs = playback.positionMs,
+            durationMs = playback.durationMs,
+            updatedAtMs = playback.positionUpdatedAtMs,
+            isPlaying = playback.isPlaying
+        )
+        val fraction = if (playback.durationMs > 0L) {
+            (livePos.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val reservedForText = if (showTimestamps && playback.durationMs > 0L) 66f else 0f
+        val effectiveWidthDp = (barWidthDp - reservedForText).coerceAtLeast(52f)
+        val progressBmp = DotMatrixRenderer.renderProgressBarBitmap(
+            context = context,
+            widthDp = effectiveWidthDp,
+            progress = fraction,
+            accentColor = accentColor.toArgb(),
+            offDotColor = if (showOffDots) 0x26FFFFFF else 0x14FFFFFF,
+            dotDensity = dotDensity
+        )
+        Row(
+            modifier = GlanceModifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Image(
+                provider = ImageProvider(progressBmp),
+                contentDescription = if (playback.durationMs > 0L) {
+                    "${TrackUtils.formatDurationMs(livePos)} sur ${TrackUtils.formatDurationMs(playback.durationMs)}"
+                } else {
+                    "Barre de lecture"
+                },
+                contentScale = ContentScale.Fit,
+                modifier = GlanceModifier
+                    .width((progressBmp.width / density).dp)
+                    .height((progressBmp.height / density).dp)
+            )
+            if (showTimestamps && playback.durationMs > 0L) {
+                Spacer(modifier = GlanceModifier.defaultWeight())
+                Text(
+                    text = "${TrackUtils.formatDurationMs(livePos)}/${TrackUtils.formatDurationMs(playback.durationMs)}",
+                    maxLines = 1,
+                    style = TextStyle(
+                        color = ColorProvider(textMuted),
+                        fontSize = 8.sp,
+                        fontFamily = FontFamily.Monospace
+                    )
+                )
+            }
+        }
     }
 
     @Composable
@@ -223,7 +295,9 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                 title = state.playback.title,
                                 maxWidthDp = widgetSize.width.value - 96f,
                                 textColor = textPrimary,
-                                preserveAccents = config.preserveDotAccents
+                                preserveAccents = config.preserveDotAccents,
+                                showOffDots = config.showOffDots,
+                                dotDensity = config.dotDensity
                             )
                             Text(
                                 text = state.playback.artist,
@@ -234,6 +308,18 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                     fontFamily = FontFamily.Monospace
                                 )
                             )
+                            if (state.playback.durationMs > 0L) {
+                                Spacer(modifier = GlanceModifier.height(2.dp))
+                                DotMatrixProgressRow(
+                                    playback = state.playback,
+                                    barWidthDp = widgetSize.width.value - 98f,
+                                    accentColor = cmdGreenText,
+                                    textMuted = textMuted,
+                                    showOffDots = config.showOffDots,
+                                    dotDensity = config.dotDensity,
+                                    showTimestamps = true
+                                )
+                            }
                             Spacer(modifier = GlanceModifier.height(4.dp))
                             Row(
                                 modifier = GlanceModifier.fillMaxWidth(),
@@ -342,9 +428,14 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
                                 val statusDot = if (state.playback.isPlaying) "●" else "○"
+                                val sourceSuffix = if (state.playback.sourcePackage != TrackConstants.YTM_PACKAGE) {
+                                    " · ${TrackUtils.shortSourceLabel(state.playback.sourcePackage)}"
+                                } else {
+                                    ""
+                                }
                                 val badgeSuffix = if (state.isRefreshing) " · SYNC" else ""
                                 Text(
-                                    text = "$statusDot $badgeLabel$badgeSuffix",
+                                    text = "$statusDot $badgeLabel$sourceSuffix$badgeSuffix",
                                     maxLines = 1,
                                     style = TextStyle(
                                         color = ColorProvider(cmdGreenText),
@@ -395,7 +486,9 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                     title = state.playback.title,
                                     maxWidthDp = widgetSize.width.value - 108f,
                                     textColor = textPrimary,
-                                    preserveAccents = config.preserveDotAccents
+                                    preserveAccents = config.preserveDotAccents,
+                                    showOffDots = config.showOffDots,
+                                    dotDensity = config.dotDensity
                                 )
 
                                 Text(
@@ -408,15 +501,15 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                     )
                                 )
 
-                                Text(
-                                    text = "················································",
-                                    maxLines = 1,
-                                    style = TextStyle(
-                                        color = ColorProvider(cmdGreenText),
-                                        fontSize = 9.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        fontFamily = FontFamily.Monospace
-                                    )
+                                Spacer(modifier = GlanceModifier.height(3.dp))
+                                DotMatrixProgressRow(
+                                    playback = state.playback,
+                                    barWidthDp = widgetSize.width.value - 110f,
+                                    accentColor = cmdGreenText,
+                                    textMuted = textMuted,
+                                    showOffDots = config.showOffDots,
+                                    dotDensity = config.dotDensity,
+                                    showTimestamps = state.playback.durationMs > 0L
                                 )
 
                                 Spacer(modifier = GlanceModifier.height(4.dp))
@@ -836,7 +929,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
 }
 
 private fun dispatchMediaButton(context: Context, keyCode: Int): Boolean? {
-    val controller = MusicListenerService.getYtmController(context)
+    val controller = MusicListenerService.getActivePlayerController(context)
     return if (controller != null) {
         when (keyCode) {
             KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE -> MusicListenerService.togglePlayPause(context)

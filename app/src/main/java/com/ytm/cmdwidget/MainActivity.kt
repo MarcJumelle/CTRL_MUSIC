@@ -1,5 +1,7 @@
 package com.ytm.cmdwidget
 
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -79,6 +81,7 @@ import kotlinx.coroutines.withContext
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        SuggestionsWorker.schedulePeriodic(applicationContext)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
@@ -91,7 +94,8 @@ class MainActivity : ComponentActivity() {
 
 private enum class ConfigTab(val label: String) {
     GENRES("GENRES"),
-    SEEDS("INSPIRATIONS"),
+    SEEDS("SEEDS"),
+    THEMES("THÈMES"),
     SYSTEM("SYST.")
 }
 
@@ -179,8 +183,11 @@ private fun CmdConfigApp() {
     var ambientColorInt by remember { mutableIntStateOf(TrackConstants.DEFAULT_AMBIENT_COLOR) }
     var showOnboarding by remember { mutableStateOf(!OnboardingPrefs.isDone(context)) }
 
-    val palette = remember(savedConfig.dynamicAppTint, ambientColorInt) {
-        val base = CmdPalette()
+    val palette = remember(savedConfig.themePreset, savedConfig.dynamicAppTint, ambientColorInt) {
+        val base = CmdPalette(
+            cmdGreen = Color(savedConfig.themePreset.accentArgb),
+            cmdGreenText = Color(savedConfig.themePreset.accentTextArgb)
+        )
         if (savedConfig.dynamicAppTint && ambientColorInt != TrackConstants.DEFAULT_AMBIENT_COLOR) {
             base.copy(
                 cardSurface = blendColor(base.cardSurface, ambientColorInt, 0.55f),
@@ -336,7 +343,9 @@ private fun CmdConfigApp() {
                         text = "CTRL_MUSIC",
                         textColor = palette.textPrimary,
                         preserveAccents = savedConfig.preserveDotAccents,
-                        maxWidthDp = LocalConfiguration.current.screenWidthDp.toFloat() - 60f
+                        maxWidthDp = LocalConfiguration.current.screenWidthDp.toFloat() - 60f,
+                        showOffDots = savedConfig.showOffDots,
+                        dotDensity = savedConfig.dotDensity
                     )
 
                     Spacer(modifier = Modifier.height(3.dp))
@@ -465,6 +474,52 @@ private fun CmdConfigApp() {
                         onError = { statusMessage = it }
                     )
 
+                    ConfigTab.THEMES -> ThemesTabContent(
+                        savedConfig = savedConfig,
+                        palette = palette,
+                        nowTitle = nowTitle,
+                        nowArtist = nowArtist,
+                        onUpdateThemeConfig = { nextConfig, msg ->
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    WidgetConfigStore.save(context, nextConfig)
+                                    YtmGlanceWidget().updateAll(context)
+                                }
+                                reloadNowPlaying()
+                                statusMessage = msg
+                            }
+                        },
+                        onCopyConfigJson = {
+                            val json = WidgetConfigStore.exportCompactQrJson(savedConfig)
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            cm?.setPrimaryClip(ClipData.newPlainText("CTRL_MUSIC config", json))
+                            statusMessage = "Config JSON copiée dans le presse-papiers."
+                        },
+                        onPasteConfigJson = {
+                            val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                            val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                            if (pasted.isNullOrBlank()) {
+                                statusMessage = "Presse-papiers vide."
+                            } else {
+                                scope.launch {
+                                    val res = withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            val imported = WidgetConfigStore.importFromJsonString(context, pasted).getOrThrow()
+                                            YtmGlanceWidget().updateAll(context)
+                                            imported
+                                        }
+                                    }
+                                    if (res.isSuccess) {
+                                        configVersion++
+                                        statusMessage = "Config collée et appliquée."
+                                    } else {
+                                        statusMessage = "JSON invalide dans le presse-papiers."
+                                    }
+                                }
+                            }
+                        }
+                    )
+
                     ConfigTab.SYSTEM -> SystemTabContent(
                         savedConfig = savedConfig,
                         palette = palette,
@@ -475,6 +530,24 @@ private fun CmdConfigApp() {
                             }
                         },
                         onRefreshStatus = { reloadNowPlaying() },
+                        onUpdatePlayerSource = { mode, allowed, msg ->
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    WidgetConfigStore.save(
+                                        context,
+                                        savedConfig.copy(playerMode = mode, allowedPackages = allowed)
+                                    )
+                                    MusicListenerService.syncWithActiveMediaSessionSuspend(context)
+                                    YtmGlanceWidget().updateAll(context)
+                                }
+                                reloadNowPlaying()
+                                statusMessage = msg
+                            }
+                        },
+                        onReschedulePeriodic = {
+                            SuggestionsWorker.schedulePeriodic(context)
+                            statusMessage = "Sync auto 6h active (4G/5G/Wi-Fi)."
+                        },
                         onToggleAccents = { enabled ->
                             scope.launch {
                                 withContext(Dispatchers.IO) {
@@ -1692,12 +1765,322 @@ private fun FeedbackTracksSection(
 }
 
 @Composable
+private fun ThemesTabContent(
+    savedConfig: WidgetConfig,
+    palette: CmdPalette,
+    nowTitle: String,
+    nowArtist: String,
+    onUpdateThemeConfig: (WidgetConfig, String) -> Unit,
+    onCopyConfigJson: () -> Unit,
+    onPasteConfigJson: () -> Unit
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
+    val previewTitle = nowTitle.takeIf { it.isNotBlank() && it != TrackConstants.DEFAULT_TITLE } ?: "DÉSENCHANTÉE ÇA"
+    val previewArtist = nowArtist.takeIf { it.isNotBlank() && it != TrackConstants.DEFAULT_ARTIST } ?: "Aperçu en direct"
+    val accentArgb = savedConfig.themePreset.accentTextArgb
+    val progressBmp = remember(accentArgb, savedConfig.showOffDots, savedConfig.dotDensity, screenWidthDp) {
+        DotMatrixRenderer.renderProgressBarBitmap(
+            context = context,
+            widthDp = (screenWidthDp - 130f).coerceAtLeast(100f),
+            progress = 0.62f,
+            accentColor = accentArgb,
+            offDotColor = if (savedConfig.showOffDots) 0x26FFFFFF else 0x14FFFFFF,
+            dotDensity = savedConfig.dotDensity
+        )
+    }
+
+    var qrBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    val qrPayload = remember(savedConfig) { WidgetConfigStore.exportCompactQrJson(savedConfig) }
+    LaunchedEffect(qrPayload) {
+        qrBitmap = withContext(Dispatchers.Default) {
+            QrCodeHelper.generateQrBitmap(
+                content = qrPayload,
+                sizePx = 420
+            )
+        }
+    }
+
+    CmdCard(palette = palette) {
+        CmdText(text = "APERÇU DU THÈME EN DIRECT", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(8.dp))
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.pill)
+                .border(1.dp, palette.border, RoundedCornerShape(14.dp))
+                .padding(11.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CmdText(
+                    text = "● ${savedConfig.themePreset.label}",
+                    color = palette.cmdGreenText,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f)
+                )
+                CmdText(
+                    text = savedConfig.dotDensity.label,
+                    color = palette.textMuted,
+                    fontSize = 8.sp
+                )
+            }
+            DotMatrixBanner(
+                text = previewTitle,
+                textColor = palette.textPrimary,
+                preserveAccents = savedConfig.preserveDotAccents,
+                maxWidthDp = (screenWidthDp - 76f).coerceAtLeast(120f),
+                showOffDots = savedConfig.showOffDots,
+                dotDensity = savedConfig.dotDensity
+            )
+            CmdText(text = previewArtist, color = palette.textMuted, fontSize = 10.sp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    bitmap = progressBmp.asImageBitmap(),
+                    contentDescription = "Aperçu barre de progression",
+                    contentScale = ContentScale.Fit,
+                    filterQuality = FilterQuality.Low,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(with(density) { progressBmp.height.toDp() })
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                CmdText(text = "2:18/3:42", color = palette.textMuted, fontSize = 8.sp)
+            }
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                CmdPillButton(text = "<<", bg = palette.cardSurface, fg = palette.textPrimary, modifier = Modifier.weight(1f), height = 28.dp, fontSize = 9.sp, onClick = {})
+                CmdPillButton(text = "PAUSE", bg = palette.cmdGreen, fg = Color.Black, modifier = Modifier.weight(1.2f), height = 28.dp, fontSize = 9.sp, onClick = {})
+                CmdPillButton(text = ">>", bg = palette.cardSurface, fg = palette.textPrimary, modifier = Modifier.weight(1f), height = 28.dp, fontSize = 9.sp, onClick = {})
+            }
+        }
+    }
+
+    CmdCard(palette = palette) {
+        CmdText(text = "COULEUR D'ACCENT", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(7.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            ThemePreset.values().forEach { preset ->
+                val selected = savedConfig.themePreset == preset
+                val swatch = Color(preset.accentArgb)
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(9.dp))
+                        .background(if (selected) swatch else palette.pill)
+                        .border(1.dp, if (selected) swatch else palette.border, RoundedCornerShape(9.dp))
+                        .clickable {
+                            onUpdateThemeConfig(
+                                savedConfig.copy(themePreset = preset),
+                                "Thème ${preset.label} appliqué au widget."
+                            )
+                        }
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(9.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(if (selected) Color.Black else swatch)
+                    )
+                    CmdText(
+                        text = preset.label,
+                        color = if (selected) Color.Black else palette.textPrimary,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
+        }
+    }
+
+    CmdCard(palette = palette) {
+        CmdText(text = "MATRICE DE POINTS", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(7.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            DotDensity.values().forEach { densityOpt ->
+                val selected = savedConfig.dotDensity == densityOpt
+                CmdPillButton(
+                    text = densityOpt.label,
+                    bg = if (selected) palette.cmdGreen else palette.pill,
+                    fg = if (selected) Color.Black else palette.textMuted,
+                    modifier = Modifier.weight(1f),
+                    height = 32.dp,
+                    fontSize = 9.sp,
+                    onClick = {
+                        onUpdateThemeConfig(
+                            savedConfig.copy(dotDensity = densityOpt),
+                            "Densité dot-matrix : ${densityOpt.label}."
+                        )
+                    }
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            CmdPillButton(
+                text = "POINTS ÉTEINTS ON",
+                bg = if (savedConfig.showOffDots) palette.cmdGreen else palette.pill,
+                fg = if (savedConfig.showOffDots) Color.Black else palette.textMuted,
+                modifier = Modifier.weight(1f),
+                height = 30.dp,
+                fontSize = 9.sp,
+                onClick = {
+                    onUpdateThemeConfig(savedConfig.copy(showOffDots = true), "Matrice éteinte affichée.")
+                }
+            )
+            CmdPillButton(
+                text = "OFF (PUR)",
+                bg = if (!savedConfig.showOffDots) palette.cmdGreen else palette.pill,
+                fg = if (!savedConfig.showOffDots) Color.Black else palette.textMuted,
+                modifier = Modifier.weight(1f),
+                height = 30.dp,
+                fontSize = 9.sp,
+                onClick = {
+                    onUpdateThemeConfig(savedConfig.copy(showOffDots = false), "Matrice éteinte masquée.")
+                }
+            )
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            CmdPillButton(
+                text = "ACCENTS (É, Ç)",
+                bg = if (savedConfig.preserveDotAccents) palette.cmdGreen else palette.pill,
+                fg = if (savedConfig.preserveDotAccents) Color.Black else palette.textMuted,
+                modifier = Modifier.weight(1f),
+                height = 30.dp,
+                fontSize = 9.sp,
+                onClick = {
+                    onUpdateThemeConfig(savedConfig.copy(preserveDotAccents = true), "Accents dot-matrix activés.")
+                }
+            )
+            CmdPillButton(
+                text = "ASCII (E, C)",
+                bg = if (!savedConfig.preserveDotAccents) palette.cmdGreen else palette.pill,
+                fg = if (!savedConfig.preserveDotAccents) Color.Black else palette.textMuted,
+                modifier = Modifier.weight(1f),
+                height = 30.dp,
+                fontSize = 9.sp,
+                onClick = {
+                    onUpdateThemeConfig(savedConfig.copy(preserveDotAccents = false), "Mode ASCII activé.")
+                }
+            )
+        }
+        Spacer(modifier = Modifier.height(7.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            CmdPillButton(
+                text = "TEINTE AMBIANTE",
+                bg = if (savedConfig.dynamicAppTint) palette.cmdGreen else palette.pill,
+                fg = if (savedConfig.dynamicAppTint) Color.Black else palette.textMuted,
+                modifier = Modifier.weight(1f),
+                height = 30.dp,
+                fontSize = 9.sp,
+                onClick = {
+                    onUpdateThemeConfig(savedConfig.copy(dynamicAppTint = true), "Teinte ambiante dynamique activée.")
+                }
+            )
+            CmdPillButton(
+                text = "NOIR OLED",
+                bg = if (!savedConfig.dynamicAppTint) palette.cmdGreen else palette.pill,
+                fg = if (!savedConfig.dynamicAppTint) Color.Black else palette.textMuted,
+                modifier = Modifier.weight(1f),
+                height = 30.dp,
+                fontSize = 9.sp,
+                onClick = {
+                    onUpdateThemeConfig(savedConfig.copy(dynamicAppTint = false), "Palette noire OLED classique.")
+                }
+            )
+        }
+    }
+
+    CmdCard(palette = palette) {
+        CmdText(text = "PARTAGE RAPIDE (QR CODE & JSON)", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(4.dp))
+        CmdText(
+            text = "Scanne ou copie ce profil (thème, densité, styles, source lecteur) vers un autre appareil.",
+            color = palette.textMuted.copy(alpha = 0.8f),
+            fontSize = 9.sp,
+            maxLines = 2
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(palette.pill)
+                .padding(14.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            val bmp = qrBitmap
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp.asImageBitmap(),
+                    contentDescription = "QR code de configuration CTRL_MUSIC",
+                    contentScale = ContentScale.Fit,
+                    filterQuality = FilterQuality.None,
+                    modifier = Modifier
+                        .size(180.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(Color.White)
+                        .padding(6.dp)
+                )
+            } else {
+                CmdText(
+                    text = "Configuration trop volumineuse pour un QR code : utilise COPIER JSON.",
+                    color = palette.textMuted,
+                    fontSize = 9.sp,
+                    textAlign = TextAlign.Center,
+                    maxLines = 3
+                )
+            }
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            CmdPillButton(
+                text = "COPIER JSON",
+                bg = palette.pill,
+                fg = palette.cmdGreenText,
+                modifier = Modifier.weight(1f),
+                height = 32.dp,
+                fontSize = 9.sp,
+                onClick = onCopyConfigJson
+            )
+            CmdPillButton(
+                text = "COLLER JSON",
+                bg = palette.pill,
+                fg = palette.textPrimary,
+                modifier = Modifier.weight(1f),
+                height = 32.dp,
+                fontSize = 9.sp,
+                onClick = onPasteConfigJson
+            )
+        }
+    }
+}
+
+@Composable
 private fun SystemTabContent(
     savedConfig: WidgetConfig,
     palette: CmdPalette,
     listenerEnabled: Boolean,
     onOpenListenerSettings: () -> Unit,
     onRefreshStatus: () -> Unit,
+    onUpdatePlayerSource: (PlayerSourceMode, Set<String>, String) -> Unit,
+    onReschedulePeriodic: () -> Unit,
     onToggleAccents: (Boolean) -> Unit,
     onToggleDynamicTint: (Boolean) -> Unit,
     onExportJson: () -> Unit,
@@ -1737,6 +2120,101 @@ private fun SystemTabContent(
             height = 34.dp,
             fontSize = 10.sp,
             onClick = onOpenListenerSettings
+        )
+    }
+
+    CmdCard(palette = palette) {
+        CmdText(text = "SOURCE LECTEUR (MULTI-APPS)", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(4.dp))
+        CmdText(
+            text = "Choisis quel(s) lecteur(s) Android le widget affiche et contrôle. Les pochettes de suggestions restent lancées dans YouTube Music.",
+            color = palette.textMuted.copy(alpha = 0.8f),
+            fontSize = 9.sp,
+            maxLines = 3
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            PlayerSourceMode.values().forEach { mode ->
+                val selected = savedConfig.playerMode == mode
+                CmdPillButton(
+                    text = mode.label,
+                    bg = if (selected) palette.cmdGreen else palette.pill,
+                    fg = if (selected) Color.Black else palette.textMuted,
+                    modifier = Modifier.weight(1f),
+                    height = 32.dp,
+                    fontSize = 8.sp,
+                    onClick = {
+                        val nextSet = savedConfig.allowedPackages.ifEmpty { setOf(TrackConstants.YTM_PACKAGE) }
+                        onUpdatePlayerSource(mode, nextSet, "Mode lecteur : ${mode.label}.")
+                    }
+                )
+            }
+        }
+        if (savedConfig.playerMode == PlayerSourceMode.CUSTOM) {
+            Spacer(modifier = Modifier.height(7.dp))
+            WidgetConfigStore.KNOWN_PLAYERS.chunked(2).forEach { pair ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    pair.forEach { player ->
+                        val active = player.packageName in savedConfig.allowedPackages
+                        CmdPillButton(
+                            text = "${if (active) "● " else "○ "}${player.label}",
+                            bg = if (active) palette.cmdGreen else palette.pill,
+                            fg = if (active) Color.Black else palette.textMuted,
+                            modifier = Modifier.weight(1f),
+                            height = 30.dp,
+                            fontSize = 9.sp,
+                            onClick = {
+                                val next = savedConfig.allowedPackages.toMutableSet()
+                                if (active && next.size > 1) {
+                                    next.remove(player.packageName)
+                                } else {
+                                    next.add(player.packageName)
+                                }
+                                onUpdatePlayerSource(
+                                    PlayerSourceMode.CUSTOM,
+                                    next,
+                                    "Lecteurs actifs mis à jour (${next.size})."
+                                )
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    CmdCard(palette = palette) {
+        CmdText(text = "RAFRAÎCHISSEMENT AUTOMATIQUE", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(4.dp))
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            CmdText(
+                text = "● ACTIF · TOUTES LES 6H (4G/5G/WI-FI)",
+                color = palette.cmdGreenText,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            CmdPillButton(
+                text = "↻",
+                bg = palette.pill,
+                fg = palette.cmdGreenText,
+                width = 30.dp,
+                height = 28.dp,
+                fontSize = 12.sp,
+                onClick = onReschedulePeriodic
+            )
+        }
+        Spacer(modifier = Modifier.height(3.dp))
+        CmdText(
+            text = "Aucune restriction Wi-Fi. Se met simplement en pause si la batterie est faible.",
+            color = palette.textMuted.copy(alpha = 0.8f),
+            fontSize = 8.sp,
+            maxLines = 2
         )
     }
 
@@ -2013,19 +2491,23 @@ internal fun DotMatrixBanner(
     text: String,
     textColor: Color,
     preserveAccents: Boolean,
-    maxWidthDp: Float
+    maxWidthDp: Float,
+    showOffDots: Boolean = true,
+    dotDensity: DotDensity = DotDensity.NORMAL
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val argb = textColor.toArgb()
-    val bitmap = remember(text, argb, preserveAccents, maxWidthDp) {
+    val offDotArgb = if (showOffDots) 0x1AFFFFFF else 0x00000000
+    val bitmap = remember(text, argb, preserveAccents, maxWidthDp, offDotArgb, dotDensity) {
         DotMatrixRenderer.renderTitleBitmap(
             context = context,
             rawText = text,
             maxWidthDp = maxWidthDp.coerceAtLeast(100f),
             textColor = argb,
-            offDotColor = 0x1AFFFFFF,
-            preserveAccents = preserveAccents
+            offDotColor = offDotArgb,
+            preserveAccents = preserveAccents,
+            dotDensity = dotDensity
         )
     }
     Image(

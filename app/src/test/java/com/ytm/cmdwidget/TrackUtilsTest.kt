@@ -89,4 +89,28 @@ class TrackUtilsTest {
         assertFalse("id1" in pickedIds)
         assertTrue(pickedIds.containsAll(setOf("id4", "id5", "id6")))
     }
+
+    @Test
+    fun formatDurationMs_formatsMinutesAndHours() {
+        assertEquals("0:00", TrackUtils.formatDurationMs(-500L))
+        assertEquals("0:05", TrackUtils.formatDurationMs(5_000L))
+        assertEquals("3:42", TrackUtils.formatDurationMs(222_000L))
+        assertEquals("1:05:09", TrackUtils.formatDurationMs(3_909_000L))
+    }
+
+    @Test
+    fun computeLivePositionMs_interpolatesAndClamps() {
+        assertEquals(0L, TrackUtils.computeLivePositionMs(10_000L, 0L, 1_000L, true, 5_000L))
+        assertEquals(10_000L, TrackUtils.computeLivePositionMs(10_000L, 100_000L, 1_000L, false, 5_000L))
+        assertEquals(14_000L, TrackUtils.computeLivePositionMs(10_000L, 100_000L, 1_000L, true, 5_000L))
+        assertEquals(100_000L, TrackUtils.computeLivePositionMs(98_000L, 100_000L, 1_000L, true, 10_000L))
+    }
+
+    @Test
+    fun shortSourceLabel_mapsKnownAndFallbackPackages() {
+        assertEquals("YTM", TrackUtils.shortSourceLabel(TrackConstants.YTM_PACKAGE))
+        assertEquals("SPOTIFY", TrackUtils.shortSourceLabel("com.spotify.music"))
+        assertEquals("DEEZER", TrackUtils.shortSourceLabel("deezer.android.app"))
+        assertEquals("MYPLAYER", TrackUtils.shortSourceLabel("org.example.myplayer"))
+    }
 }

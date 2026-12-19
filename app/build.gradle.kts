@@ -61,6 +61,9 @@ dependencies {
     // Coroutines explicites
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3")
 
+    // Génération locale de QR code pour le partage de configuration
+    implementation("com.google.zxing:core:3.5.3")
+
     // Tests unitaires JVM
     testImplementation("junit:junit:4.13.2")
 }

@@ -29,10 +29,11 @@ class MusicListenerService : NotificationListenerService() {
 
     private val sessionsChangedListener =
         MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
-            val ytm = pickBestYtmController(controllers)
-            attachController(ytm)
+            val config = WidgetConfigStore.get(applicationContext)
+            val best = pickBestController(controllers, config)
+            attachController(best)
             serviceScope.launch {
-                syncFromControllerSuspend(applicationContext, ytm)
+                syncFromControllerSuspend(applicationContext, best)
             }
         }
 
@@ -50,7 +51,7 @@ class MusicListenerService : NotificationListenerService() {
         }
 
         override fun onSessionDestroyed() {
-            val fallback = getYtmController(applicationContext)
+            val fallback = getActivePlayerController(applicationContext)
             attachController(fallback)
             serviceScope.launch {
                 if (fallback == null) {
@@ -70,10 +71,11 @@ class MusicListenerService : NotificationListenerService() {
             mediaSessionManager = manager
             val component = ComponentName(this, MusicListenerService::class.java)
             manager.addOnActiveSessionsChangedListener(sessionsChangedListener, component, mainHandler)
-            val ytm = pickBestYtmController(manager.getActiveSessions(component))
-            attachController(ytm)
+            val config = WidgetConfigStore.get(applicationContext)
+            val best = pickBestController(manager.getActiveSessions(component), config)
+            attachController(best)
             serviceScope.launch {
-                syncFromControllerSuspend(applicationContext, ytm)
+                syncFromControllerSuspend(applicationContext, best)
             }
         } catch (_: SecurityException) { }
     }
@@ -90,18 +92,20 @@ class MusicListenerService : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
-        if (sbn?.packageName != TrackConstants.YTM_PACKAGE) return
-        val ytm = getYtmController(applicationContext)
-        attachController(ytm)
+        val config = WidgetConfigStore.get(applicationContext)
+        if (!config.isPackageAllowed(sbn?.packageName)) return
+        val best = getActivePlayerController(applicationContext)
+        attachController(best)
         serviceScope.launch {
-            syncFromControllerSuspend(applicationContext, ytm)
+            syncFromControllerSuspend(applicationContext, best)
         }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification?) {
-        if (sbn?.packageName != TrackConstants.YTM_PACKAGE) return
+        val config = WidgetConfigStore.get(applicationContext)
+        if (!config.isPackageAllowed(sbn?.packageName)) return
         serviceScope.launch {
-            val controller = getYtmController(applicationContext)
+            val controller = getActivePlayerController(applicationContext)
             if (!isPlayingOrTransitioning(controller?.playbackState?.state)) {
                 MusicRepository.updatePlayingFlag(applicationContext, false)
                 YtmGlanceWidget().updateAll(applicationContext)
@@ -129,35 +133,59 @@ class MusicListenerService : NotificationListenerService() {
     }
 
     companion object {
+        private fun scoreController(controller: MediaController): Int {
+            val pbState = runCatching { controller.playbackState }.getOrNull()
+            val stateScore = when (pbState?.state) {
+                PlaybackState.STATE_PLAYING,
+                PlaybackState.STATE_BUFFERING,
+                PlaybackState.STATE_CONNECTING -> 40
+                PlaybackState.STATE_PAUSED -> 30
+                PlaybackState.STATE_STOPPED,
+                PlaybackState.STATE_FAST_FORWARDING,
+                PlaybackState.STATE_REWINDING,
+                PlaybackState.STATE_SKIPPING_TO_NEXT,
+                PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
+                PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM -> 20
+                null,
+                PlaybackState.STATE_NONE,
+                PlaybackState.STATE_ERROR -> 0
+                else -> 10
+            }
+            val actions = pbState?.actions ?: 0L
+            val actionScore =
+                (if ((actions and PlaybackState.ACTION_PLAY_FROM_URI) != 0L) 4 else 0) +
+                    (if ((actions and PlaybackState.ACTION_PLAY_FROM_SEARCH) != 0L) 2 else 0)
+            val metaScore = if (runCatching { controller.metadata }.getOrNull() != null) 1 else 0
+            val ytmTieBreak = if (controller.packageName == TrackConstants.YTM_PACKAGE) 1 else 0
+            return stateScore * 10 + actionScore + metaScore + ytmTieBreak
+        }
+
+        fun pickBestController(
+            controllers: List<MediaController>?,
+            config: WidgetConfig
+        ): MediaController? {
+            if (controllers.isNullOrEmpty()) return null
+            return controllers
+                .filter { config.isPackageAllowed(it.packageName) }
+                .maxByOrNull { scoreController(it) }
+        }
+
         fun pickBestYtmController(controllers: List<MediaController>?): MediaController? {
             if (controllers.isNullOrEmpty()) return null
             return controllers
                 .filter { it.packageName == TrackConstants.YTM_PACKAGE }
-                .maxByOrNull { controller ->
-                    val pbState = runCatching { controller.playbackState }.getOrNull()
-                    val stateScore = when (pbState?.state) {
-                        PlaybackState.STATE_PLAYING,
-                        PlaybackState.STATE_BUFFERING,
-                        PlaybackState.STATE_CONNECTING -> 40
-                        PlaybackState.STATE_PAUSED -> 30
-                        PlaybackState.STATE_STOPPED,
-                        PlaybackState.STATE_FAST_FORWARDING,
-                        PlaybackState.STATE_REWINDING,
-                        PlaybackState.STATE_SKIPPING_TO_NEXT,
-                        PlaybackState.STATE_SKIPPING_TO_PREVIOUS,
-                        PlaybackState.STATE_SKIPPING_TO_QUEUE_ITEM -> 20
-                        null,
-                        PlaybackState.STATE_NONE,
-                        PlaybackState.STATE_ERROR -> 0
-                        else -> 10
-                    }
-                    val actions = pbState?.actions ?: 0L
-                    val actionScore =
-                        (if ((actions and PlaybackState.ACTION_PLAY_FROM_URI) != 0L) 4 else 0) +
-                            (if ((actions and PlaybackState.ACTION_PLAY_FROM_SEARCH) != 0L) 2 else 0)
-                    val metaScore = if (runCatching { controller.metadata }.getOrNull() != null) 1 else 0
-                    stateScore + actionScore + metaScore
-                }
+                .maxByOrNull { scoreController(it) }
+        }
+
+        fun getActivePlayerController(context: Context): MediaController? {
+            return try {
+                val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
+                val component = ComponentName(context, MusicListenerService::class.java)
+                val config = WidgetConfigStore.get(context)
+                pickBestController(manager.getActiveSessions(component), config)
+            } catch (_: Exception) {
+                null
+            }
         }
 
         fun getYtmController(context: Context): MediaController? {
@@ -179,7 +207,7 @@ class MusicListenerService : NotificationListenerService() {
                 state == PlaybackState.STATE_CONNECTING
 
         fun togglePlayPause(context: Context): Boolean? {
-            val controller = getYtmController(context) ?: return null
+            val controller = getActivePlayerController(context) ?: return null
             val playing = isActivelyPlaying(controller.playbackState?.state)
             if (playing) {
                 controller.transportControls.pause()
@@ -190,7 +218,7 @@ class MusicListenerService : NotificationListenerService() {
         }
 
         suspend fun syncWithActiveMediaSessionSuspend(context: Context): Boolean {
-            val controller = getYtmController(context)
+            val controller = getActivePlayerController(context)
             return syncFromControllerSuspend(context.applicationContext, controller)
         }
 
@@ -220,11 +248,13 @@ class MusicListenerService : NotificationListenerService() {
                 rawTitle to rawArtist
             }
 
-            val playing = try {
-                isActivelyPlaying(controller.playbackState?.state)
-            } catch (_: Exception) {
-                false
-            }
+            val pbState = runCatching { controller.playbackState }.getOrNull()
+            val playing = isActivelyPlaying(pbState?.state)
+            val durationMs = runCatching { meta.getLong(MediaMetadata.METADATA_KEY_DURATION) }
+                .getOrDefault(0L)
+                .coerceAtLeast(0L)
+            val positionMs = (pbState?.position ?: 0L).coerceAtLeast(0L)
+            val sourcePackage = controller.packageName ?: TrackConstants.YTM_PACKAGE
 
             val normKey = TrackUtils.normalizeTrackKey(title, artist)
             val (prevKey, hasPrevCover, _) = MusicRepository.getCurrentTrackKeyAndCoverStatus(context)
@@ -260,7 +290,10 @@ class MusicListenerService : NotificationListenerService() {
                 title = title,
                 artist = artist,
                 playing = playing,
-                coverUpdate = coverUpdate
+                coverUpdate = coverUpdate,
+                positionMs = positionMs,
+                durationMs = durationMs,
+                sourcePackage = sourcePackage
             )
             if (changed) {
                 YtmGlanceWidget().updateAll(context)
