@@ -87,6 +87,7 @@ const IMPORTED_FILES = [
   'app/src/main/res/xml/ytm_widget_info.xml',
   'app/src/test/java/com/ytm/cmdwidget/SecurityUtilsTest.kt',
   'app/src/test/java/com/ytm/cmdwidget/TrackUtilsTest.kt',
+  '.github/workflows/build.yml',
   'build.gradle.kts',
   'gradle.properties',
   'settings.gradle.kts',
