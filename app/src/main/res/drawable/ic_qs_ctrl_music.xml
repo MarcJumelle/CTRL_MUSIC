@@ -7,15 +7,15 @@
     <!-- Cadre minimaliste -->
     <path
         android:fillColor="#00000000"
-        android:pathData="M5,3h14a2,2 0,0 1,2 2v14a2,2 0,0 1,-2 2H5a2,2 0,0 1,-2 -2V5a2,2 0,0 1,2 -2z"
+        android:pathData="M5,3 h14 a2,2 0 0,1 2,2 v14 a2,2 0 0,1 -2,2 H5 a2,2 0 0,1 -2,-2 V5 a2,2 0 0,1 2,-2 z"
         android:strokeWidth="1.6"
         android:strokeColor="#FFFFFF" />
     <!-- Triangle Play matriciel -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M7.5,8.5m-1,0a1,1 0,1 0,2 0a1,1 0,1 0,-2 0M7.5,12m-1,0a1,1 0,1 0,2 0a1,1 0,1 0,-2 0M7.5,15.5m-1,0a1,1 0,1 0,2 0a1,1 0,1 0,-2 0M10.5,10.25m-1,0a1,1 0,1 0,2 0a1,1 0,1 0,-2 0M10.5,13.75m-1,0a1,1 0,1 0,2 0a1,1 0,1 0,-2 0M13.5,12m-1,0a1,1 0,1 0,2 0a1,1 0,1 0,-2 0" />
+        android:pathData="M6.5,8.5 a1,1 0 1,0 2,0 a1,1 0 1,0 -2,0 M6.5,12 a1,1 0 1,0 2,0 a1,1 0 1,0 -2,0 M6.5,15.5 a1,1 0 1,0 2,0 a1,1 0 1,0 -2,0 M9.5,10.25 a1,1 0 1,0 2,0 a1,1 0 1,0 -2,0 M9.5,13.75 a1,1 0 1,0 2,0 a1,1 0 1,0 -2,0 M12.5,12 a1,1 0 1,0 2,0 a1,1 0 1,0 -2,0" />
     <!-- Barre Pause verticale -->
     <path
         android:fillColor="#FFFFFF"
-        android:pathData="M16.5,8.5m-1,0a1,1 0,1 0,2 0a1,1 0,1 0,-2 0M16.5,12m-1,0a1,1 0,1 0,2 0a1,1 0,1 0,-2 0M16.5,15.5m-1,0a1,1 0,1 0,2 0a1,1 0,1 0,-2 0" />
+        android:pathData="M15.5,8.5 a1,1 0 1,0 2,0 a1,1 0 1,0 -2,0 M15.5,12 a1,1 0 1,0 2,0 a1,1 0 1,0 -2,0 M15.5,15.5 a1,1 0 1,0 2,0 a1,1 0 1,0 -2,0" />
 </vector>

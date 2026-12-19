@@ -515,7 +515,12 @@ private fun CmdConfigApp() {
                         },
                         onPasteConfigJson = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                            val pasted = cm?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString()?.trim()
+                            val pasted = cm?.primaryClip
+                                ?.takeIf { it.itemCount > 0 }
+                                ?.getItemAt(0)
+                                ?.coerceToText(context)
+                                ?.toString()
+                                ?.trim()
                             if (pasted.isNullOrBlank()) {
                                 statusMessage = "Presse-papiers vide."
                             } else {

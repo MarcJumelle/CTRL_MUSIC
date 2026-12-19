@@ -1,5 +1,6 @@
 package com.ytm.cmdwidget
 
+import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.ComponentName
 import android.content.Context
@@ -73,9 +74,14 @@ class CtrlMusicTileService : TileService() {
             )
             runCatching { startActivityAndCollapse(pending) }
         } else {
-            @Suppress("DEPRECATION")
-            runCatching { startActivityAndCollapse(intent) }
+            launchLegacyFromTile(intent)
         }
+    }
+
+    @Suppress("DEPRECATION")
+    @SuppressLint("StartActivityAndCollapseDeprecated")
+    private fun launchLegacyFromTile(intent: Intent) {
+        runCatching { startActivityAndCollapse(intent) }
     }
 
     private fun refreshTileAsync() {

@@ -428,8 +428,9 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
                                 val statusDot = if (state.playback.isPlaying) "●" else "○"
-                                val activeLabel = if (!state.radioLabel.isNullOrBlank()) {
-                                    "RADIO · ${state.radioLabel.uppercase(Locale.FRENCH).take(12)}"
+                                val radioLabel = state.radioLabel
+                                val activeLabel = if (!radioLabel.isNullOrBlank()) {
+                                    "RADIO · ${radioLabel.uppercase(Locale.FRENCH).take(12)}"
                                 } else {
                                     badgeLabel
                                 }
@@ -453,10 +454,11 @@ class YtmGlanceWidget : GlanceAppWidget() {
 
                             Spacer(modifier = GlanceModifier.defaultWeight())
 
+                            val isRadioActive = !state.radioLabel.isNullOrBlank()
                             IconActionPill(
                                 symbol = "≈",
-                                bg = if (!state.radioLabel.isNullOrBlank()) cmdGreen else pillColor,
-                                fg = if (!state.radioLabel.isNullOrBlank()) Color.Black else cmdGreenText,
+                                bg = if (isRadioActive) cmdGreen else pillColor,
+                                fg = if (isRadioActive) Color.Black else cmdGreenText,
                                 widthDp = 36,
                                 action = actionRunCallback<SimilarRadioAction>()
                             )
