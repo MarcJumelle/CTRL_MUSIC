@@ -1312,6 +1312,58 @@ object DeezerRecommendationEngine {
         }
     }
 
+    suspend fun buildSimilarPool(
+        context: Context,
+        seedTitle: String,
+        seedArtist: String,
+        styleTag: String,
+        isCancelled: () -> Boolean = { false }
+    ): List<TrackSuggestion> = withContext(Dispatchers.IO) {
+        val cleanA = cleanArtist(seedArtist)
+        val cleanT = cleanTitle(seedTitle)
+        if (cleanA.isBlank() || isKnownGenericArtist(cleanA)) return@withContext emptyList()
+        if (isCancelled()) return@withContext emptyList()
+
+        val tempSeed = HistoryEntry(
+            key = historyKey(cleanT, cleanA),
+            title = cleanT,
+            artist = cleanA
+        )
+        val artistId = resolveAndCacheDeezerArtistId(context, tempSeed)
+        if (artistId <= 0L || isCancelled()) return@withContext emptyList()
+
+        val rawPairs = mutableListOf<Pair<String, String>>()
+        rawPairs.addAll(fetchDeezerArtistRadio(artistId, 20))
+        if (!isCancelled()) {
+            val related = fetchDeezerRelatedArtists(artistId, 5)
+            for ((relId, _) in related) {
+                if (isCancelled()) break
+                rawPairs.addAll(fetchDeezerArtistTopTracks(relId, 3))
+            }
+        }
+        if (!isCancelled() && rawPairs.size < 8) {
+            rawPairs.addAll(fetchDeezerArtistTopTracks(artistId, 10))
+        }
+
+        val currentNorm = historyKey(cleanT, cleanA)
+        val seenKeys = mutableSetOf(currentNorm)
+        val artistCounts = mutableMapOf<String, Int>()
+        val results = mutableListOf<TrackSuggestion>()
+        for ((trackTitle, trackArtist) in rawPairs) {
+            if (trackTitle.isBlank() || trackArtist.isBlank()) continue
+            val key = historyKey(trackTitle, trackArtist)
+            if (!seenKeys.add(key)) continue
+            val artistKey = normalizeSimple(trackArtist)
+            val used = artistCounts[artistKey] ?: 0
+            if (used >= 1 && results.size >= TrackConstants.SLOTS_COUNT) continue
+            artistCounts[artistKey] = used + 1
+            val synthId = syntheticTrackId(trackTitle, trackArtist)
+            results.add(TrackSuggestion(synthId, trackTitle.trim(), trackArtist.trim(), styleTag))
+            if (results.size >= 24) break
+        }
+        results
+    }
+
     private suspend fun resolveAndCacheDeezerArtistId(context: Context, seed: HistoryEntry): Long {
         if (seed.deezerArtistId > 0L) return seed.deezerArtistId
 

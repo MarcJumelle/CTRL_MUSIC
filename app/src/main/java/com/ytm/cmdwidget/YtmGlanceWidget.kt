@@ -428,6 +428,11 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
                                 val statusDot = if (state.playback.isPlaying) "●" else "○"
+                                val activeLabel = if (!state.radioLabel.isNullOrBlank()) {
+                                    "RADIO · ${state.radioLabel.uppercase(Locale.FRENCH).take(12)}"
+                                } else {
+                                    badgeLabel
+                                }
                                 val sourceSuffix = if (state.playback.sourcePackage != TrackConstants.YTM_PACKAGE) {
                                     " · ${TrackUtils.shortSourceLabel(state.playback.sourcePackage)}"
                                 } else {
@@ -435,7 +440,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                 }
                                 val badgeSuffix = if (state.isRefreshing) " · SYNC" else ""
                                 Text(
-                                    text = "$statusDot $badgeLabel$sourceSuffix$badgeSuffix",
+                                    text = "$statusDot $activeLabel$sourceSuffix$badgeSuffix",
                                     maxLines = 1,
                                     style = TextStyle(
                                         color = ColorProvider(cmdGreenText),
@@ -449,16 +454,26 @@ class YtmGlanceWidget : GlanceAppWidget() {
                             Spacer(modifier = GlanceModifier.defaultWeight())
 
                             IconActionPill(
+                                symbol = "≈",
+                                bg = if (!state.radioLabel.isNullOrBlank()) cmdGreen else pillColor,
+                                fg = if (!state.radioLabel.isNullOrBlank()) Color.Black else cmdGreenText,
+                                widthDp = 36,
+                                action = actionRunCallback<SimilarRadioAction>()
+                            )
+                            Spacer(modifier = GlanceModifier.width(5.dp))
+                            IconActionPill(
                                 symbol = if (state.isLiked) "♥" else "♡",
                                 bg = pillColor,
                                 fg = if (state.isLiked) cmdGreenText else textMuted,
+                                widthDp = 36,
                                 action = actionRunCallback<ToggleLikeAction>()
                             )
-                            Spacer(modifier = GlanceModifier.width(7.dp))
+                            Spacer(modifier = GlanceModifier.width(5.dp))
                             IconActionPill(
                                 symbol = "✕",
                                 bg = pillColor,
                                 fg = textMuted,
+                                widthDp = 36,
                                 action = actionRunCallback<RequestDislikeAction>()
                             )
                         }
@@ -872,11 +887,12 @@ class YtmGlanceWidget : GlanceAppWidget() {
         symbol: String,
         bg: Color,
         fg: Color,
-        action: Action
+        action: Action,
+        widthDp: Int = 42
     ) {
         Box(
             modifier = GlanceModifier
-                .width(42.dp)
+                .width(widthDp.dp)
                 .height(32.dp)
                 .background(bg)
                 .cornerRadius(9.dp)
@@ -1137,6 +1153,27 @@ class RefreshSuggestionsAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val style = MusicRepository.getActiveStyle(context)
         SuggestionsWorker.enqueue(context, style = style, forceNetwork = true)
+    }
+}
+
+class SimilarRadioAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val state = MusicRepository.loadWidgetUiState(context)
+        val style = state.activeStyle
+        val title = state.playback.title
+        val artist = state.playback.artist
+        if (title.isBlank() || title == TrackConstants.DEFAULT_TITLE ||
+            artist.isBlank() || artist == TrackConstants.DEFAULT_ARTIST || artist == TrackConstants.UNKNOWN_ARTIST
+        ) {
+            SuggestionsWorker.enqueue(context, style = style, forceNetwork = true)
+            return
+        }
+        SuggestionsWorker.enqueueSimilarRadio(
+            context = context,
+            style = style,
+            seedTitle = title,
+            seedArtist = artist
+        )
     }
 }
 

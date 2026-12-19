@@ -73,7 +73,8 @@ data class WidgetUiState(
     val isLiked: Boolean,
     val pendingDislike: PendingDislike?,
     val suggestions: List<Pair<TrackSuggestion, Bitmap?>>,
-    val isRefreshing: Boolean
+    val isRefreshing: Boolean,
+    val radioLabel: String? = null
 )
 
 object MusicRepository {
@@ -119,6 +120,7 @@ object MusicRepository {
     private val KEY_NOW_DURATION_MS = longPreferencesKey("now_duration_ms")
     private val KEY_NOW_POSITION_UPDATED_AT = longPreferencesKey("now_position_updated_at")
     private val KEY_NOW_SOURCE_PACKAGE = stringPreferencesKey("now_source_package")
+    private val KEY_RADIO_SEED_LABEL = stringPreferencesKey("radio_seed_label")
 
     private val KEY_LAUNCHED_KEY = stringPreferencesKey("launched_track_key")
     private val KEY_LAUNCHED_VIDEO_ID = stringPreferencesKey("launched_video_id")
@@ -146,7 +148,8 @@ object MusicRepository {
         val positionMs: Long,
         val durationMs: Long,
         val positionUpdatedAtMs: Long,
-        val sourcePackage: String
+        val sourcePackage: String,
+        val radioLabel: String?
     )
 
     private sealed class ItunesSearchResult {
@@ -214,7 +217,8 @@ object MusicRepository {
                     positionMs = prefs[KEY_NOW_POSITION_MS] ?: 0L,
                     durationMs = prefs[KEY_NOW_DURATION_MS] ?: 0L,
                     positionUpdatedAtMs = prefs[KEY_NOW_POSITION_UPDATED_AT] ?: 0L,
-                    sourcePackage = prefs[KEY_NOW_SOURCE_PACKAGE] ?: TrackConstants.YTM_PACKAGE
+                    sourcePackage = prefs[KEY_NOW_SOURCE_PACKAGE] ?: TrackConstants.YTM_PACKAGE,
+                    radioLabel = prefs[KEY_RADIO_SEED_LABEL]?.takeIf { it.isNotBlank() }
                 )
             }
             .distinctUntilChanged()
@@ -273,7 +277,8 @@ object MusicRepository {
             isLiked = isLiked,
             pendingDislike = raw.pendingDislike,
             suggestions = suggestionsWithArt,
-            isRefreshing = raw.isRefreshing
+            isRefreshing = raw.isRefreshing,
+            radioLabel = raw.radioLabel
         )
     }
 
@@ -871,6 +876,7 @@ object MusicRepository {
                     editPrefs[KEY_CURRENT_SLOTS_JSON] = json
                     editPrefs[KEY_SLOTS_VERSION] = System.currentTimeMillis()
                     editPrefs[KEY_IS_REFRESHING] = pool.isEmpty() || poolExpired || missingArt
+                    editPrefs.remove(KEY_RADIO_SEED_LABEL)
                 }
                 needsWork
             }
@@ -1021,8 +1027,67 @@ object MusicRepository {
                 editPrefs[KEY_SLOTS_VERSION] = System.currentTimeMillis()
                 editPrefs[KEY_RECENT_SLOT_IDS] = recentIds.joinToString(",")
                 editPrefs[KEY_IS_REFRESHING] = false
+                editPrefs.remove(KEY_RADIO_SEED_LABEL)
             }
         }
+    }
+
+    suspend fun refreshSimilarRadio(
+        context: Context,
+        style: String,
+        seedTitle: String,
+        seedArtist: String,
+        isCancelled: () -> Boolean
+    ): Boolean = withContext(Dispatchers.IO) {
+        val ctx = appContext(context)
+        if (!isOnline(ctx)) return@withContext false
+        val initialPrefs = ctx.dataStore.data.first()
+        val disliked = initialPrefs[KEY_DISLIKED_KEYS] ?: emptySet()
+        val liked = initialPrefs[KEY_LIKED_KEYS] ?: emptySet()
+
+        val radioPool = DeezerRecommendationEngine.buildSimilarPool(
+            context = ctx,
+            seedTitle = seedTitle,
+            seedArtist = seedArtist,
+            styleTag = style,
+            isCancelled = isCancelled
+        )
+        if (radioPool.isEmpty() || isCancelled()) return@withContext false
+
+        val selected = DeezerRecommendationEngine.selectDiverseSuggestions(
+            pool = radioPool,
+            likedKeys = liked,
+            dislikedKeys = disliked,
+            excludeVideoIds = emptySet()
+        ).ifEmpty { radioPool.take(TrackConstants.SLOTS_COUNT) }
+
+        coroutineScope {
+            selected.map { track ->
+                async(Dispatchers.IO) {
+                    if (!isCancelled()) fetchAndCacheSquareAlbumArt(ctx, track)
+                    if (!isCancelled() && DeezerRecommendationEngine.needsYoutubeIdPrefetch(ctx, track.videoId)) {
+                        DeezerRecommendationEngine.resolveYoutubeVideoId(ctx, track)
+                    }
+                }
+            }.awaitAll()
+        }
+        if (isCancelled()) return@withContext false
+
+        val shortLabel = seedArtist
+            .takeIf { it.isNotBlank() && it != TrackConstants.DEFAULT_ARTIST && it != TrackConstants.UNKNOWN_ARTIST }
+            ?: seedTitle.take(18)
+
+        ioMutex.withLock {
+            val json = serializeTracksToJson(selected)
+            writeTextSafely(styleLastSlotsFile(ctx, style), json)
+            ctx.dataStore.edit { editPrefs ->
+                editPrefs[KEY_CURRENT_SLOTS_JSON] = json
+                editPrefs[KEY_SLOTS_VERSION] = System.currentTimeMillis()
+                editPrefs[KEY_RADIO_SEED_LABEL] = shortLabel
+                editPrefs[KEY_IS_REFRESHING] = false
+            }
+        }
+        true
     }
 
     suspend fun downloadBitmapFromUrl(urlString: String): Bitmap? = withContext(Dispatchers.IO) {

@@ -246,6 +246,7 @@ function DotMatrixProgressBar({
 const IMPORTED_FILES = [
   'app/build.gradle.kts',
   'app/src/main/AndroidManifest.xml',
+  'app/src/main/java/com/ytm/cmdwidget/CtrlMusicTileService.kt',
   'app/src/main/java/com/ytm/cmdwidget/DeezerRecommendationEngine.kt',
   'app/src/main/java/com/ytm/cmdwidget/DotMatrixRenderer.kt',
   'app/src/main/java/com/ytm/cmdwidget/MainActivity.kt',
@@ -261,6 +262,7 @@ const IMPORTED_FILES = [
   'app/src/main/java/com/ytm/cmdwidget/YtmGlanceWidget.kt',
   'app/src/main/java/com/ytm/cmdwidget/YtmPlaybackController.kt',
   'app/src/main/res/drawable-nodpi/ic_launcher_fg.png',
+  'app/src/main/res/drawable/ic_qs_ctrl_music.xml',
   'app/src/main/res/layout/widget_preview.xml',
   'app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
   'app/src/main/res/values/colors.xml',
@@ -290,6 +292,7 @@ export default function App() {
   const [likedIds, setLikedIds] = useState<Record<string, boolean>>({});
   const [confirmDislike, setConfirmDislike] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(112);
+  const [radioSeed, setRadioSeed] = useState<string | null>(null);
 
   const tracks = FALLBACK_TRACKS[activeStyle];
   const currentTrack = tracks[trackIndex % tracks.length];
@@ -316,6 +319,7 @@ export default function App() {
     setTrackIndex(0);
     setElapsedSec(42);
     setConfirmDislike(false);
+    setRadioSeed(null);
   };
 
   const handlePrev = () => {
@@ -338,8 +342,11 @@ export default function App() {
   };
 
   const progress = Math.min(1, elapsedSec / currentTrack.durationSec);
+  const activeBadge = radioSeed
+    ? `RADIO · ${radioSeed.toUpperCase().slice(0, 12)}`
+    : styleMeta.badge;
   const badgeText =
-    source.id === 'ytm' ? styleMeta.badge : `${styleMeta.badge} · ${source.label}`;
+    source.id === 'ytm' ? activeBadge : `${activeBadge} · ${source.label}`;
 
   return (
     <div className="min-h-screen bg-black text-[#F5F5F5] font-mono selection:bg-white/20 selection:text-white">
@@ -561,9 +568,25 @@ export default function App() {
                       <div className="flex items-center gap-1.5">
                         <button
                           type="button"
+                          onClick={() =>
+                            setRadioSeed((prev) => (prev ? null : currentTrack.artist))
+                          }
+                          aria-label="Radio similaire"
+                          title="Radio similaire autour de ce morceau"
+                          className="w-9 h-7 rounded-lg flex items-center justify-center text-sm font-bold transition-colors"
+                          style={
+                            radioSeed
+                              ? { backgroundColor: theme.accent, color: '#000' }
+                              : { backgroundColor: pill, color: theme.accentText }
+                          }
+                        >
+                          ≈
+                        </button>
+                        <button
+                          type="button"
                           onClick={handleToggleLike}
                           aria-label="Aimer"
-                          className="w-10 h-7 rounded-lg flex items-center justify-center transition-colors"
+                          className="w-9 h-7 rounded-lg flex items-center justify-center transition-colors"
                           style={{ backgroundColor: pill }}
                         >
                           <Heart
@@ -578,7 +601,7 @@ export default function App() {
                           type="button"
                           onClick={() => setConfirmDislike(true)}
                           aria-label="Exclure"
-                          className="w-10 h-7 rounded-lg flex items-center justify-center text-[#B4B4B4] hover:text-[#F5F5F5] transition-colors"
+                          className="w-9 h-7 rounded-lg flex items-center justify-center text-[#B4B4B4] hover:text-[#F5F5F5] transition-colors"
                           style={{ backgroundColor: pill }}
                         >
                           <X className="w-3.5 h-3.5" />

@@ -297,6 +297,7 @@ class MusicListenerService : NotificationListenerService() {
             )
             if (changed) {
                 YtmGlanceWidget().updateAll(context)
+                CtrlMusicTileService.requestTileUpdate(context)
             }
             return changed
         }

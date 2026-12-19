@@ -39,6 +39,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -61,6 +62,9 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -178,10 +182,12 @@ private fun CmdConfigApp() {
     var statusMessage by remember { mutableStateOf<String?>(null) }
     var isSyncing by remember { mutableStateOf(false) }
     var listenerEnabled by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
+    var batteryOk by remember { mutableStateOf(isIgnoringBattery(context)) }
     var nowTitle by remember { mutableStateOf("") }
     var nowArtist by remember { mutableStateOf("") }
     var ambientColorInt by remember { mutableIntStateOf(TrackConstants.DEFAULT_AMBIENT_COLOR) }
     var showOnboarding by remember { mutableStateOf(!OnboardingPrefs.isDone(context)) }
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     val palette = remember(savedConfig.themePreset, savedConfig.dynamicAppTint, ambientColorInt) {
         val base = CmdPalette(
@@ -206,7 +212,19 @@ private fun CmdConfigApp() {
             nowArtist = uiState.playback.artist
             ambientColorInt = uiState.playback.ambientColor
             listenerEnabled = isNotificationListenerEnabled(context)
+            batteryOk = isIgnoringBattery(context)
         }
+    }
+
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                listenerEnabled = isNotificationListenerEnabled(context)
+                batteryOk = isIgnoringBattery(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     LaunchedEffect(Unit) { reloadNowPlaying() }
@@ -524,11 +542,13 @@ private fun CmdConfigApp() {
                         savedConfig = savedConfig,
                         palette = palette,
                         listenerEnabled = listenerEnabled,
+                        batteryOk = batteryOk,
                         onOpenListenerSettings = {
                             runCatching {
                                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                             }
                         },
+                        onOpenBatterySettings = { openBatterySettings(context) },
                         onRefreshStatus = { reloadNowPlaying() },
                         onUpdatePlayerSource = { mode, allowed, msg ->
                             scope.launch {
@@ -2077,7 +2097,9 @@ private fun SystemTabContent(
     savedConfig: WidgetConfig,
     palette: CmdPalette,
     listenerEnabled: Boolean,
+    batteryOk: Boolean,
     onOpenListenerSettings: () -> Unit,
+    onOpenBatterySettings: () -> Unit,
     onRefreshStatus: () -> Unit,
     onUpdatePlayerSource: (PlayerSourceMode, Set<String>, String) -> Unit,
     onReschedulePeriodic: () -> Unit,
@@ -2120,6 +2142,46 @@ private fun SystemTabContent(
             height = 34.dp,
             fontSize = 10.sp,
             onClick = onOpenListenerSettings
+        )
+    }
+
+    CmdCard(palette = palette) {
+        CmdText(text = "OPTIMISATION BATTERIE", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(5.dp))
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            CmdText(
+                text = if (batteryOk) "● EXEMPTÉE (ARRIÈRE-PLAN LIBRE)" else "● LIMITÉE (RECOMMANDÉ : EXCLURE)",
+                color = if (batteryOk) palette.cmdGreenText else palette.danger,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold,
+                modifier = Modifier.weight(1f)
+            )
+            CmdPillButton(
+                text = "↻",
+                bg = palette.pill,
+                fg = palette.textMuted,
+                width = 30.dp,
+                height = 30.dp,
+                fontSize = 12.sp,
+                onClick = onRefreshStatus
+            )
+        }
+        Spacer(modifier = Modifier.height(4.dp))
+        CmdText(
+            text = "Empêche Android de mettre en pause le suivi temps réel et le rafraîchissement des pochettes.",
+            color = palette.textMuted.copy(alpha = 0.8f),
+            fontSize = 8.sp,
+            maxLines = 2
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        CmdPillButton(
+            text = if (batteryOk) "VOIR RÉGLAGES BATTERIE" else "EXCLURE DE L'OPTIMISATION",
+            bg = if (batteryOk) palette.pill else palette.cmdGreen,
+            fg = if (batteryOk) palette.textPrimary else Color.Black,
+            modifier = Modifier.fillMaxWidth(),
+            height = 34.dp,
+            fontSize = 10.sp,
+            onClick = onOpenBatterySettings
         )
     }
 

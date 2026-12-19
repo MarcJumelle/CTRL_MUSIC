@@ -132,12 +132,12 @@ private enum class OnboardingStep {
     PIN
 }
 
-private fun isIgnoringBattery(context: Context): Boolean {
+internal fun isIgnoringBattery(context: Context): Boolean {
     val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager ?: return true
     return pm.isIgnoringBatteryOptimizations(context.packageName)
 }
 
-private fun openBatterySettings(context: Context) {
+internal fun openBatterySettings(context: Context) {
     val direct = Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS).apply {
         data = Uri.parse("package:${context.packageName}")
     }
