@@ -5,4 +5,14 @@
     <string name="preview_style">● METAL</string>
     <string name="preview_title">MASTER OF PUPPETS</string>
     <string name="preview_artist">Metallica</string>
+    <string name="preview_prev">&lt;&lt;</string>
+    <string name="preview_pause">PAUSE</string>
+    <string name="preview_next">&gt;&gt;</string>
+    <string name="preview_refresh">↻</string>
+    <string name="preview_chip_metal">METAL</string>
+    <string name="preview_chip_rock">ROCK</string>
+    <string name="preview_chip_jazz">JAZZ</string>
+    <string name="preview_chip_electro">ELECTRO</string>
+    <string name="preview_chip_fr">FR</string>
+    <string name="preview_play_glyph">▶</string>
 </resources>

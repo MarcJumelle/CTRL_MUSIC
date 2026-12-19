@@ -159,6 +159,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
             rawText = title,
             maxWidthDp = maxWidthDp.coerceAtLeast(80f),
             textColor = textColor.toArgb(),
+            offDotColor = 0x1AFFFFFF,
             preserveAccents = preserveAccents
         )
         Image(
@@ -340,9 +341,10 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                     .clickable(actionStartActivity<MainActivity>())
                                     .padding(horizontal = 10.dp, vertical = 5.dp)
                             ) {
-                                val badgeSuffix = if (state.isRefreshing) " ..." else ""
+                                val statusDot = if (state.playback.isPlaying) "●" else "○"
+                                val badgeSuffix = if (state.isRefreshing) " · SYNC" else ""
                                 Text(
-                                    text = "● $badgeLabel$badgeSuffix",
+                                    text = "$statusDot $badgeLabel$badgeSuffix",
                                     maxLines = 1,
                                     style = TextStyle(
                                         color = ColorProvider(cmdGreenText),
@@ -489,6 +491,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                 slotIndex = index,
                                 coverSizeDp = coverSizeDp,
                                 pillColor = pillColor,
+                                borderColor = borderColor,
                                 cmdGreenText = cmdGreenText,
                                 textPrimary = textPrimary,
                                 textMuted = textMuted
@@ -682,6 +685,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
         slotIndex: Int,
         coverSizeDp: Dp,
         pillColor: Color,
+        borderColor: Color,
         cmdGreenText: Color,
         textPrimary: Color,
         textMuted: Color
@@ -706,7 +710,11 @@ class YtmGlanceWidget : GlanceAppWidget() {
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             Box(
-                modifier = GlanceModifier.size(coverSizeDp),
+                modifier = GlanceModifier
+                    .size(coverSizeDp)
+                    .background(borderColor)
+                    .cornerRadius(13.dp)
+                    .padding(1.dp),
                 contentAlignment = Alignment.Center
             ) {
                 if (bmp != null && track != null) {

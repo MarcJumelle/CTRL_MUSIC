@@ -4,6 +4,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.util.LruCache
 import java.text.Normalizer
 import kotlin.math.ceil
 
@@ -11,6 +12,7 @@ object DotMatrixRenderer {
 
     private const val CHAR_COLS = 5
     private const val CHAR_ROWS = 7
+    private val bitmapCache = LruCache<String, Bitmap>(24)
 
     private val FONT_5X7: Map<Char, Array<String>> = mapOf(
         'A' to arrayOf("01110", "10001", "10001", "11111", "10001", "10001", "10001"),
@@ -178,6 +180,7 @@ object DotMatrixRenderer {
         return result
     }
 
+    @Synchronized
     fun renderTitleBitmap(
         context: Context,
         rawText: String,
@@ -187,10 +190,14 @@ object DotMatrixRenderer {
         preserveAccents: Boolean = true
     ): Bitmap {
         val density = context.resources.displayMetrics.density
+        val cacheKey = "$rawText|$maxWidthDp|$density|$textColor|$offDotColor|$preserveAccents"
+        bitmapCache.get(cacheKey)?.let { cached ->
+            if (!cached.isRecycled) return cached
+        }
         val allGlyphs = toGlyphs(rawText, preserveAccents)
 
         val maxWidthPx = (maxWidthDp * density).toInt().coerceAtLeast(1)
-        val dotPx = ceil(density * 1.15f).toInt().coerceAtLeast(2)
+        val dotPx = ceil(density * 1.18f).toInt().coerceAtLeast(2)
         val gapPx = ceil(density * 0.55f).toInt().coerceAtLeast(1)
         val cellPx = dotPx + gapPx
         val charSpacingPx = dotPx + gapPx * 2
@@ -221,24 +228,22 @@ object DotMatrixRenderer {
 
         val totalWidthPx = (visibleGlyphs.size * (singleCharWidthPx + charSpacingPx) - charSpacingPx)
             .coerceIn(1, maxWidthPx)
-        val totalHeightPx = topBandPx + bodyHeightPx + bottomBandPx
+        val totalHeightPx = (topBandPx + bodyHeightPx + bottomBandPx).coerceAtLeast(1)
 
         val bitmap = Bitmap.createBitmap(totalWidthPx, totalHeightPx, Bitmap.Config.ARGB_8888)
         val canvas = Canvas(bitmap)
 
-        val onPaint = Paint().apply {
-            isAntiAlias = false
-            isFilterBitmap = false
+        val onPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = textColor
             style = Paint.Style.FILL
         }
-        val offPaint = Paint().apply {
-            isAntiAlias = false
-            isFilterBitmap = false
+        val offPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = offDotColor
             style = Paint.Style.FILL
         }
         val drawOffDots = offDotColor ushr 24 != 0
+        val mainRadius = dotPx * 0.52f
+        val accRadius = accDotPx * 0.52f
 
         var cursorX = 0
         for (glyph in visibleGlyphs) {
@@ -249,11 +254,10 @@ object DotMatrixRenderer {
                     for (col in 0 until CHAR_COLS) {
                         if (line[col] == '1') {
                             val x = cursorX + col * cellPx + accOffsetPx
-                            canvas.drawRect(
-                                x.toFloat(),
-                                y.toFloat(),
-                                (x + accDotPx).toFloat(),
-                                (y + accDotPx).toFloat(),
+                            canvas.drawCircle(
+                                x + accDotPx / 2f,
+                                y + accDotPx / 2f,
+                                accRadius,
                                 onPaint
                             )
                         }
@@ -267,22 +271,12 @@ object DotMatrixRenderer {
                 val line = bodyRows[row]
                 for (col in 0 until CHAR_COLS) {
                     val x = cursorX + col * cellPx
+                    val cx = x + dotPx / 2f
+                    val cy = y + dotPx / 2f
                     if (line[col] == '1') {
-                        canvas.drawRect(
-                            x.toFloat(),
-                            y.toFloat(),
-                            (x + dotPx).toFloat(),
-                            (y + dotPx).toFloat(),
-                            onPaint
-                        )
+                        canvas.drawCircle(cx, cy, mainRadius, onPaint)
                     } else if (drawOffDots) {
-                        canvas.drawRect(
-                            x.toFloat(),
-                            y.toFloat(),
-                            (x + dotPx).toFloat(),
-                            (y + dotPx).toFloat(),
-                            offPaint
-                        )
+                        canvas.drawCircle(cx, cy, mainRadius * 0.85f, offPaint)
                     }
                 }
             }
@@ -295,11 +289,10 @@ object DotMatrixRenderer {
                     for (col in 0 until CHAR_COLS) {
                         if (line[col] == '1') {
                             val x = cursorX + col * cellPx + accOffsetPx
-                            canvas.drawRect(
-                                x.toFloat(),
-                                y.toFloat(),
-                                (x + accDotPx).toFloat(),
-                                (y + accDotPx).toFloat(),
+                            canvas.drawCircle(
+                                x + accDotPx / 2f,
+                                y + accDotPx / 2f,
+                                accRadius,
                                 onPaint
                             )
                         }
@@ -310,6 +303,7 @@ object DotMatrixRenderer {
             cursorX += singleCharWidthPx + charSpacingPx
         }
 
+        bitmapCache.put(cacheKey, bitmap)
         return bitmap
     }
 }

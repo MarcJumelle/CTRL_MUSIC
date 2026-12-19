@@ -118,6 +118,19 @@ internal data class CmdPalette(
     val danger: Color = Color(0xFFE06C75)
 )
 
+private fun blendColor(base: Color, tintArgb: Int, amount: Float): Color {
+    val tr = ((tintArgb ushr 16) and 0xFF) / 255f
+    val tg = ((tintArgb ushr 8) and 0xFF) / 255f
+    val tb = (tintArgb and 0xFF) / 255f
+    val clamped = amount.coerceIn(0f, 1f)
+    return Color(
+        red = base.red + (tr - base.red) * clamped,
+        green = base.green + (tg - base.green) * clamped,
+        blue = base.blue + (tb - base.blue) * clamped,
+        alpha = base.alpha
+    )
+}
+
 internal fun isNotificationListenerEnabled(context: Context): Boolean {
     val flat = Settings.Secure.getString(
         context.contentResolver,
@@ -154,7 +167,6 @@ private fun parseBatchLines(raw: String): List<Pair<String, String>> {
 private fun CmdConfigApp() {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val palette = remember { CmdPalette() }
 
     val savedConfig by WidgetConfigStore.observe(context).collectAsState()
     var activeTab by remember { mutableStateOf(ConfigTab.GENRES) }
@@ -164,13 +176,28 @@ private fun CmdConfigApp() {
     var listenerEnabled by remember { mutableStateOf(isNotificationListenerEnabled(context)) }
     var nowTitle by remember { mutableStateOf("") }
     var nowArtist by remember { mutableStateOf("") }
+    var ambientColorInt by remember { mutableIntStateOf(TrackConstants.DEFAULT_AMBIENT_COLOR) }
     var showOnboarding by remember { mutableStateOf(!OnboardingPrefs.isDone(context)) }
+
+    val palette = remember(savedConfig.dynamicAppTint, ambientColorInt) {
+        val base = CmdPalette()
+        if (savedConfig.dynamicAppTint && ambientColorInt != TrackConstants.DEFAULT_AMBIENT_COLOR) {
+            base.copy(
+                cardSurface = blendColor(base.cardSurface, ambientColorInt, 0.55f),
+                border = blendColor(base.border, ambientColorInt, 0.35f),
+                pill = blendColor(base.pill, ambientColorInt, 0.25f)
+            )
+        } else {
+            base
+        }
+    }
 
     fun reloadNowPlaying() {
         scope.launch {
             val uiState = withContext(Dispatchers.IO) { MusicRepository.loadWidgetUiState(context) }
             nowTitle = uiState.playback.title
             nowArtist = uiState.playback.artist
+            ambientColorInt = uiState.playback.ambientColor
             listenerEnabled = isNotificationListenerEnabled(context)
         }
     }
@@ -458,6 +485,19 @@ private fun CmdConfigApp() {
                                     "Accents dot-matrix activés (É, È, Ç)."
                                 } else {
                                     "Mode ASCII activé (E, C)."
+                                }
+                            }
+                        },
+                        onToggleDynamicTint = { enabled ->
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    WidgetConfigStore.save(context, savedConfig.copy(dynamicAppTint = enabled))
+                                }
+                                reloadNowPlaying()
+                                statusMessage = if (enabled) {
+                                    "Teinte ambiante dynamique activée."
+                                } else {
+                                    "Palette OLED noire classique activée."
                                 }
                             }
                         },
@@ -1659,6 +1699,7 @@ private fun SystemTabContent(
     onOpenListenerSettings: () -> Unit,
     onRefreshStatus: () -> Unit,
     onToggleAccents: (Boolean) -> Unit,
+    onToggleDynamicTint: (Boolean) -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
     onResetAll: () -> Unit,
@@ -1736,6 +1777,38 @@ private fun SystemTabContent(
                 height = 32.dp,
                 fontSize = 9.sp,
                 onClick = { onToggleAccents(false) }
+            )
+        }
+    }
+
+    CmdCard(palette = palette) {
+        CmdText(text = "TEINTE DYNAMIQUE APP", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(4.dp))
+        CmdText(
+            text = "Adapte subtilement les cartes à la pochette en cours de lecture.",
+            color = palette.textMuted.copy(alpha = 0.8f),
+            fontSize = 9.sp,
+            maxLines = 2
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+            CmdPillButton(
+                text = "ON (AMBIANT)",
+                bg = if (savedConfig.dynamicAppTint) palette.cmdGreen else palette.pill,
+                fg = if (savedConfig.dynamicAppTint) Color.Black else palette.textMuted,
+                modifier = Modifier.weight(1f),
+                height = 32.dp,
+                fontSize = 9.sp,
+                onClick = { onToggleDynamicTint(true) }
+            )
+            CmdPillButton(
+                text = "OFF (OLED)",
+                bg = if (!savedConfig.dynamicAppTint) palette.cmdGreen else palette.pill,
+                fg = if (!savedConfig.dynamicAppTint) Color.Black else palette.textMuted,
+                modifier = Modifier.weight(1f),
+                height = 32.dp,
+                fontSize = 9.sp,
+                onClick = { onToggleDynamicTint(false) }
             )
         }
     }
@@ -1951,6 +2024,7 @@ internal fun DotMatrixBanner(
             rawText = text,
             maxWidthDp = maxWidthDp.coerceAtLeast(100f),
             textColor = argb,
+            offDotColor = 0x1AFFFFFF,
             preserveAccents = preserveAccents
         )
     }
@@ -1958,7 +2032,7 @@ internal fun DotMatrixBanner(
         bitmap = bitmap.asImageBitmap(),
         contentDescription = text,
         contentScale = ContentScale.Fit,
-        filterQuality = FilterQuality.None,
+        filterQuality = FilterQuality.Low,
         modifier = Modifier
             .width(with(density) { bitmap.width.toDp() })
             .height(with(density) { bitmap.height.toDp() })

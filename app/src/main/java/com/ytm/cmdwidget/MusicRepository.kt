@@ -64,7 +64,7 @@ data class PlaybackSnapshot(
 
 data class WidgetUiState(
     val playback: PlaybackSnapshot,
-    val dotTitleBitmap: Bitmap,
+    val dotTitleBitmap: Bitmap? = null,
     val activeStyle: String,
     val isLiked: Boolean,
     val pendingDislike: PendingDislike?,
@@ -234,13 +234,6 @@ object MusicRepository {
             track to loadCachedCover(context, track.videoId)
         }
 
-        val dotTitleBmp = NothingDotRenderer.getOrRenderDotText(
-            text = raw.title.uppercase(Locale.ROOT),
-            textSizePx = 44f,
-            colorInt = Color.parseColor("#F5F5F5"),
-            maxWidthPx = 560
-        )
-
         val snapshot = PlaybackSnapshot(
             title = raw.title,
             artist = raw.artist,
@@ -255,7 +248,7 @@ object MusicRepository {
 
         return WidgetUiState(
             playback = snapshot,
-            dotTitleBitmap = dotTitleBmp,
+            dotTitleBitmap = null,
             activeStyle = raw.activeStyle,
             isLiked = isLiked,
             pendingDislike = raw.pendingDislike,

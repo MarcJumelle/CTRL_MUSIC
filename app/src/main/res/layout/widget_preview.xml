@@ -4,7 +4,7 @@
     android:layout_height="wrap_content"
     android:orientation="vertical">
 
-    <!-- Bloc 1 : Lecteur -->
+    <!-- Bloc 1 : Lecteur CTRL_MUSIC -->
     <LinearLayout
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
@@ -17,8 +17,8 @@
             android:layout_height="wrap_content"
             android:background="@drawable/preview_pill_bg"
             android:fontFamily="monospace"
-            android:paddingHorizontal="6dp"
-            android:paddingVertical="2dp"
+            android:paddingHorizontal="8dp"
+            android:paddingVertical="3dp"
             android:text="@string/preview_style"
             android:textColor="@color/cmd_green"
             android:textSize="9sp"
@@ -27,14 +27,17 @@
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="6dp"
+            android:layout_marginTop="7dp"
             android:gravity="center_vertical"
             android:orientation="horizontal">
 
-            <View
-                android:layout_width="50dp"
-                android:layout_height="50dp"
-                android:background="@drawable/preview_pill_green" />
+            <ImageView
+                android:layout_width="54dp"
+                android:layout_height="54dp"
+                android:background="@drawable/preview_pill_bg"
+                android:contentDescription="@string/app_name"
+                android:scaleType="centerCrop"
+                android:src="@drawable/ic_launcher_fg" />
 
             <LinearLayout
                 android:layout_width="0dp"
@@ -68,22 +71,56 @@
                     android:layout_marginTop="6dp"
                     android:orientation="horizontal">
 
-                    <View
-                        android:layout_width="32dp"
-                        android:layout_height="18dp"
-                        android:background="@drawable/preview_pill_bg" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="22dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/preview_pill_bg"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:text="@string/preview_prev"
+                        android:textColor="@color/text_primary"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
 
-                    <View
-                        android:layout_width="44dp"
-                        android:layout_height="18dp"
-                        android:layout_marginStart="6dp"
-                        android:background="@drawable/preview_pill_green" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="22dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1.4"
+                        android:background="@drawable/preview_pill_green"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:text="@string/preview_pause"
+                        android:textColor="@color/oled_black"
+                        android:textSize="8sp"
+                        android:textStyle="bold" />
 
-                    <View
-                        android:layout_width="32dp"
-                        android:layout_height="18dp"
-                        android:layout_marginStart="6dp"
-                        android:background="@drawable/preview_pill_bg" />
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="22dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="1"
+                        android:background="@drawable/preview_pill_bg"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:text="@string/preview_next"
+                        android:textColor="@color/text_primary"
+                        android:textSize="9sp"
+                        android:textStyle="bold" />
+
+                    <TextView
+                        android:layout_width="0dp"
+                        android:layout_height="22dp"
+                        android:layout_marginStart="4dp"
+                        android:layout_weight="0.8"
+                        android:background="@drawable/preview_pill_bg"
+                        android:fontFamily="monospace"
+                        android:gravity="center"
+                        android:text="@string/preview_refresh"
+                        android:textColor="@color/cmd_green"
+                        android:textSize="11sp"
+                        android:textStyle="bold" />
                 </LinearLayout>
             </LinearLayout>
         </LinearLayout>
@@ -100,42 +137,77 @@
 
         <LinearLayout
             android:layout_width="match_parent"
-            android:layout_height="20dp"
+            android:layout_height="22dp"
             android:orientation="horizontal">
 
-            <View
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:background="@drawable/preview_pill_green" />
+                android:background="@drawable/preview_pill_green"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/preview_chip_metal"
+                android:textColor="@color/oled_black"
+                android:textSize="8sp"
+                android:textStyle="bold" />
 
-            <View
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginStart="4dp"
                 android:layout_weight="1"
-                android:background="@drawable/preview_pill_bg" />
+                android:background="@drawable/preview_pill_bg"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/preview_chip_rock"
+                android:textColor="@color/text_muted"
+                android:textSize="8sp"
+                android:textStyle="bold" />
 
-            <View
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginStart="4dp"
                 android:layout_weight="1"
-                android:background="@drawable/preview_pill_bg" />
+                android:background="@drawable/preview_pill_bg"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/preview_chip_jazz"
+                android:textColor="@color/text_muted"
+                android:textSize="8sp"
+                android:textStyle="bold" />
 
-            <View
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginStart="4dp"
                 android:layout_weight="1"
-                android:background="@drawable/preview_pill_bg" />
+                android:background="@drawable/preview_pill_bg"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/preview_chip_electro"
+                android:textColor="@color/text_muted"
+                android:textSize="7sp"
+                android:textStyle="bold" />
 
-            <View
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginStart="4dp"
                 android:layout_weight="1"
-                android:background="@drawable/preview_pill_bg" />
+                android:background="@drawable/preview_pill_bg"
+                android:fontFamily="monospace"
+                android:gravity="center"
+                android:singleLine="true"
+                android:text="@string/preview_chip_fr"
+                android:textColor="@color/text_muted"
+                android:textSize="8sp"
+                android:textStyle="bold" />
         </LinearLayout>
 
         <LinearLayout
@@ -144,32 +216,48 @@
             android:layout_marginTop="8dp"
             android:orientation="horizontal">
 
-            <View
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_weight="1"
-                android:background="@drawable/preview_pill_bg" />
+                android:background="@drawable/preview_pill_bg"
+                android:gravity="center"
+                android:text="@string/preview_play_glyph"
+                android:textColor="@color/cmd_green"
+                android:textSize="12sp" />
 
-            <View
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:background="@drawable/preview_pill_bg" />
+                android:background="@drawable/preview_pill_bg"
+                android:gravity="center"
+                android:text="@string/preview_play_glyph"
+                android:textColor="@color/cmd_green"
+                android:textSize="12sp" />
 
-            <View
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:background="@drawable/preview_pill_bg" />
+                android:background="@drawable/preview_pill_bg"
+                android:gravity="center"
+                android:text="@string/preview_play_glyph"
+                android:textColor="@color/cmd_green"
+                android:textSize="12sp" />
 
-            <View
+            <TextView
                 android:layout_width="0dp"
                 android:layout_height="match_parent"
                 android:layout_marginStart="6dp"
                 android:layout_weight="1"
-                android:background="@drawable/preview_pill_bg" />
+                android:background="@drawable/preview_pill_bg"
+                android:gravity="center"
+                android:text="@string/preview_play_glyph"
+                android:textColor="@color/cmd_green"
+                android:textSize="12sp" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>
