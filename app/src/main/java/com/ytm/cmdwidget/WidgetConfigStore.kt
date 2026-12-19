@@ -588,16 +588,24 @@ object WidgetConfigStore {
         withContext(Dispatchers.IO) {
             var conn: HttpURLConnection? = null
             try {
-                conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                    connectTimeout = 4000
-                    readTimeout = 4000
-                    instanceFollowRedirects = true
-                    setRequestProperty("User-Agent", "YtmCmdWidget/1.0")
-                }
+                conn = SecurityUtils.openSafeHttpsConnection(
+                    urlString = urlString,
+                    timeoutMs = 4000,
+                    headers = mapOf("User-Agent" to "CTRL_MUSIC/2.1 (Android)")
+                ) ?: return@withContext null
                 if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                    val bytes = conn.inputStream.use { readBytesWithLimit(it, MAX_IMG_BYTES) }
+                    val bytes = conn.inputStream.use { SecurityUtils.readBytesWithLimit(it, MAX_IMG_BYTES) }
                         ?: return@withContext null
-                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@withContext null
+                    var sample = 1
+                    val minSide = minOf(bounds.outWidth, bounds.outHeight)
+                    while ((minSide / 2) / sample >= 160) {
+                        sample *= 2
+                    }
+                    val opts = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+                    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                 } else {
                     null
                 }
@@ -843,7 +851,8 @@ object WidgetConfigStore {
                     val title = sd.optString("title")
                     val artist = sd.optString("artist")
                     if (key.isBlank() || title.isBlank()) continue
-                    val rawCover = if (sd.isNull("coverUrl")) null else sd.optString("coverUrl").takeIf { it.isNotBlank() }
+                    val rawCover = if (sd.isNull("coverUrl")) null else sd.optString("coverUrl")
+                        .takeIf { SecurityUtils.isSafeHttpsUrlSyntax(it) }
                     val rawStyleId = if (sd.isNull("styleId")) null else sd.optString("styleId").takeIf { it.isNotBlank() }
                     add(
                         SeedTrack(
@@ -873,15 +882,16 @@ object WidgetConfigStore {
     private fun httpGetString(urlString: String): String? {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 5000
-                readTimeout = 5000
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", "YtmCmdWidget/1.0")
-                setRequestProperty("Accept", "application/json")
-            }
+            conn = SecurityUtils.openSafeHttpsConnection(
+                urlString = urlString,
+                timeoutMs = 5000,
+                headers = mapOf(
+                    "User-Agent" to "CTRL_MUSIC/2.1 (Android)",
+                    "Accept" to "application/json"
+                )
+            ) ?: return null
             if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                conn.inputStream.use { readBytesWithLimit(it, MAX_HTTP_BYTES)?.toString(Charsets.UTF_8) }
+                conn.inputStream.use { SecurityUtils.readBytesWithLimit(it, MAX_HTTP_BYTES)?.toString(Charsets.UTF_8) }
             } else {
                 null
             }
@@ -890,19 +900,5 @@ object WidgetConfigStore {
         } finally {
             conn?.disconnect()
         }
-    }
-
-    private fun readBytesWithLimit(input: InputStream, maxBytes: Int): ByteArray? {
-        val buffer = ByteArray(8192)
-        val out = ByteArrayOutputStream()
-        var total = 0
-        while (true) {
-            val read = input.read(buffer)
-            if (read == -1) break
-            total += read
-            if (total > maxBytes) return null
-            out.write(buffer, 0, read)
-        }
-        return out.toByteArray()
     }
 }

@@ -804,7 +804,7 @@ internal fun OnboardingScreen(
                             text = if (canPin) {
                                 "Épinglez directement le widget sur votre écran d'accueil. Ensuite, lancez YT Music une première fois : les clics suivants piloteront la session en arrière-plan lorsque YT Music l'autorise."
                             } else {
-                                "Appui long sur votre écran d'accueil → Widgets → YTM CMD pour placer le widget."
+                                "Appui long sur votre écran d'accueil → Widgets → CTRL_MUSIC pour placer le widget."
                             },
                             color = palette.textMuted,
                             fontSize = 9.sp,

@@ -273,9 +273,22 @@ class MusicListenerService : NotificationListenerService() {
             return try {
                 val uri = Uri.parse(uriString)
                 when (uri.scheme?.lowercase()) {
-                    "http", "https" -> MusicRepository.downloadBitmapFromUrl(uriString)
-                    "content", "file" -> context.contentResolver.openInputStream(uri)?.use { stream ->
-                        BitmapFactory.decodeStream(stream)
+                    "https" -> {
+                        if (!SecurityUtils.isSafeHttpsUrlSyntax(uriString)) return null
+                        MusicRepository.downloadBitmapFromUrl(uriString)
+                    }
+                    "content" -> context.contentResolver.openInputStream(uri)?.use { stream ->
+                        val bytes = SecurityUtils.readBytesWithLimit(stream, 4 * 1024 * 1024) ?: return null
+                        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+                        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+                        var sample = 1
+                        val minSide = minOf(bounds.outWidth, bounds.outHeight)
+                        while ((minSide / 2) / sample >= TrackConstants.COVER_SIZE_PX) {
+                            sample *= 2
+                        }
+                        val opts = BitmapFactory.Options().apply { inSampleSize = sample.coerceAtLeast(1) }
+                        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
                     }
                     else -> null
                 }

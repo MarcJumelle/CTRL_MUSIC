@@ -84,7 +84,7 @@ object YtmPlaybackController {
         videoId: String?
     ): List<YtmBackgroundStrategy> {
         val actions = runCatching { controller.playbackState?.actions }.getOrNull() ?: 0L
-        val canUri = !videoId.isNullOrBlank() && (actions and PlaybackState.ACTION_PLAY_FROM_URI) != 0L
+        val canUri = SecurityUtils.isValidYoutubeVideoId(videoId) && (actions and PlaybackState.ACTION_PLAY_FROM_URI) != 0L
         val canSearch = actions == 0L || (actions and PlaybackState.ACTION_PLAY_FROM_SEARCH) != 0L
         return buildList {
             if (canUri) add(YtmBackgroundStrategy.URI)
@@ -109,7 +109,7 @@ object YtmPlaybackController {
         return when (strategy) {
             YtmBackgroundStrategy.URI -> {
                 val cleanId = videoId?.trim().orEmpty()
-                if (cleanId.isBlank()) return false
+                if (!SecurityUtils.isValidYoutubeVideoId(cleanId)) return false
                 val uri = Uri.parse("https://music.youtube.com/watch?v=$cleanId")
                 runCatching {
                     controller.transportControls.playFromUri(uri, Bundle())
@@ -151,10 +151,10 @@ object YtmPlaybackController {
             .joinToString(" ")
             .trim()
 
-        if (!videoId.isNullOrBlank()) {
+        if (SecurityUtils.isValidYoutubeVideoId(videoId)) {
             val viewIntent = Intent(
                 Intent.ACTION_VIEW,
-                Uri.parse("https://music.youtube.com/watch?v=${videoId.trim()}")
+                Uri.parse("https://music.youtube.com/watch?v=${videoId!!.trim()}")
             ).apply {
                 setPackage(YTM_PACKAGE)
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)

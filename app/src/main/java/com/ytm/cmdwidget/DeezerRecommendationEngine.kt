@@ -45,9 +45,9 @@ object DeezerRecommendationEngine {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
     private const val WEB_CONSENT_COOKIE = "CONSENT=YES+cb.20210328-17-p0.en+FX+999"
 
-    private const val DEEZER_USER_AGENT = "YtmCmdWidget/2.1 (Android)"
+    private const val DEEZER_USER_AGENT = "CTRL_MUSIC/2.1 (Android)"
     // Remplace l'URL par celle de ton dépôt GitHub si tu veux personnaliser le contact MusicBrainz
-    private const val MB_USER_AGENT = "YtmCmdWidget/2.1 (https://github.com/ytm-cmd-widget)"
+    private const val MB_USER_AGENT = "CTRL_MUSIC/2.1 (https://github.com/MarcJumelle/ytm-cmd-widget)"
 
     private const val HISTORY_FILE = "listening_history.json"
     private const val YT_ID_CACHE_FILE = "yt_id_cache.json"
@@ -1553,16 +1553,19 @@ object DeezerRecommendationEngine {
     ): String? {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                instanceFollowRedirects = true
-                setRequestProperty("User-Agent", userAgent)
+            val headers = LinkedHashMap<String, String>().apply {
+                put("User-Agent", userAgent)
                 if (!extraHeaders.containsKey("Accept")) {
-                    setRequestProperty("Accept", "application/json")
+                    put("Accept", "application/json")
                 }
-                extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+                putAll(extraHeaders)
             }
+            conn = SecurityUtils.openSafeHttpsConnection(
+                urlString = urlString,
+                timeoutMs = timeoutMs,
+                method = "GET",
+                headers = headers
+            ) ?: return null
             if (conn.responseCode == HttpURLConnection.HTTP_OK) {
                 conn.inputStream.use { readStreamWithLimit(it, MAX_HTTP_BYTES) }
             } else null
@@ -1582,16 +1585,19 @@ object DeezerRecommendationEngine {
         var conn: HttpURLConnection? = null
         return try {
             val bytes = jsonBody.toByteArray(Charsets.UTF_8)
-            conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                doOutput = true
-                connectTimeout = timeoutMs
-                readTimeout = timeoutMs
-                setFixedLengthStreamingMode(bytes.size)
-                setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-                setRequestProperty("Accept", "application/json")
-                extraHeaders.forEach { (k, v) -> setRequestProperty(k, v) }
+            val headers = LinkedHashMap<String, String>().apply {
+                put("Content-Type", "application/json; charset=UTF-8")
+                put("Accept", "application/json")
+                putAll(extraHeaders)
             }
+            conn = SecurityUtils.openSafeHttpsConnection(
+                urlString = urlString,
+                timeoutMs = timeoutMs,
+                method = "POST",
+                headers = headers,
+                doOutput = true,
+                fixedContentLength = bytes.size
+            ) ?: return null
             conn.outputStream.use { it.write(bytes) }
             if (conn.responseCode == HttpURLConnection.HTTP_OK) {
                 conn.inputStream.use { readStreamWithLimit(it, MAX_HTTP_BYTES) }
@@ -1693,7 +1699,8 @@ object DeezerRecommendationEngine {
                         tagsCheckedAt = obj.optLong("tagsCheckedAt", 0L),
                         deezerArtistId = obj.optLong("deezerArtistId", 0L),
                         isSeed = obj.optBoolean("isSeed", false),
-                        seedStyleId = seedStyleId
+                        seedStyleId = seedStyleId,
+                        videoId = videoId
                     )
                 }
             }

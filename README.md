@@ -1,4 +1,4 @@
-# ytm-cmd-widget
+# CTRL_MUSIC (ytm-cmd-widget)
 
 Widget Android pour YouTube Music inspiré de Nothing OS / CMD (Jetpack Glance).
 

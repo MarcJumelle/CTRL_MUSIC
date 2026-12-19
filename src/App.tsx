@@ -71,16 +71,21 @@ const IMPORTED_FILES = [
   'app/src/main/java/com/ytm/cmdwidget/MusicRepository.kt',
   'app/src/main/java/com/ytm/cmdwidget/NothingDotRenderer.kt',
   'app/src/main/java/com/ytm/cmdwidget/OnboardingFlow.kt',
+  'app/src/main/java/com/ytm/cmdwidget/SecurityUtils.kt',
   'app/src/main/java/com/ytm/cmdwidget/SuggestionsWorker.kt',
   'app/src/main/java/com/ytm/cmdwidget/TrackModels.kt',
   'app/src/main/java/com/ytm/cmdwidget/WidgetConfigStore.kt',
   'app/src/main/java/com/ytm/cmdwidget/YtmGlanceWidget.kt',
   'app/src/main/java/com/ytm/cmdwidget/YtmPlaybackController.kt',
+  'app/src/main/res/drawable-nodpi/ic_launcher_fg.png',
   'app/src/main/res/layout/widget_preview.xml',
+  'app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
   'app/src/main/res/values/colors.xml',
   'app/src/main/res/values/strings.xml',
   'app/src/main/res/values/themes.xml',
+  'app/src/main/res/xml/network_security_config.xml',
   'app/src/main/res/xml/ytm_widget_info.xml',
+  'app/src/test/java/com/ytm/cmdwidget/SecurityUtilsTest.kt',
   'app/src/test/java/com/ytm/cmdwidget/TrackUtilsTest.kt',
   'build.gradle.kts',
   'gradle.properties',
@@ -116,15 +121,22 @@ export default function App() {
       <div className="max-w-3xl mx-auto px-5 py-10 space-y-8">
         {/* Header */}
         <header className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 border-b border-[#2E2E2E] pb-6">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-[#38B05A] text-xs font-bold tracking-widest uppercase">
-              <FolderGit2 className="w-4 h-4" />
-              <span>MarcJumelle/ytm-cmd-widget</span>
+          <div className="flex items-center gap-4">
+            <img
+              src="/assets/aistudio/1797682205432_2e1ddf44.jpg"
+              alt="Icône CTRL_MUSIC"
+              className="w-16 h-16 rounded-2xl border border-[#2E2E2E] bg-black object-cover shrink-0"
+            />
+            <div className="space-y-1">
+              <div className="flex items-center gap-2 text-[#38B05A] text-xs font-bold tracking-widest uppercase">
+                <FolderGit2 className="w-4 h-4" />
+                <span>MarcJumelle/ytm-cmd-widget</span>
+              </div>
+              <h1 className="text-2xl font-bold tracking-tight">CTRL_MUSIC</h1>
+              <p className="text-xs text-[#8A8A8A]">
+                Sources Android Kotlin / Jetpack Glance renommées, sécurisées et prêtes à compiler
+              </p>
             </div>
-            <h1 className="text-2xl font-bold tracking-tight">YTM CMD Widget</h1>
-            <p className="text-xs text-[#8A8A8A]">
-              Sources Android Kotlin / Jetpack Glance importées depuis la branche main
-            </p>
           </div>
           <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-[#141414] border border-[#2E2E2E] text-xs text-[#38B05A] self-start">
             <Check className="w-3.5 h-3.5" />

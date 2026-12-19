@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "YtmCmdWidget"
+rootProject.name = "CTRL_MUSIC"
 include(":app")

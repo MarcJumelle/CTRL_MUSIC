@@ -1,5 +1,6 @@
 package com.ytm.cmdwidget
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -122,7 +123,9 @@ internal fun isNotificationListenerEnabled(context: Context): Boolean {
         context.contentResolver,
         "enabled_notification_listeners"
     ) ?: return false
-    return flat.split(":").any { it.contains(context.packageName) }
+    return flat.split(":").any { entry ->
+        ComponentName.unflattenFromString(entry)?.packageName == context.packageName
+    }
 }
 
 private fun parseBatchLines(raw: String): List<Pair<String, String>> {
@@ -199,8 +202,10 @@ private fun CmdConfigApp() {
             scope.launch {
                 val result = withContext(Dispatchers.IO) {
                     runCatching {
-                        val raw = context.contentResolver.openInputStream(uri)?.use {
-                            it.readBytes().toString(Charsets.UTF_8)
+                        val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
+                            SecurityUtils.readBytesWithLimit(stream, 2 * 1024 * 1024)
+                                ?.toString(Charsets.UTF_8)
+                                ?: error("Fichier trop volumineux (max 2 Mo)")
                         } ?: error("Fichier vide")
                         val imported = WidgetConfigStore.importFromJsonString(context, raw).getOrThrow()
                         DeezerRecommendationEngine.applyConfigSeeds(context, imported.seeds)
@@ -278,7 +283,7 @@ private fun CmdConfigApp() {
                         ) {
                             val suffix = if (isSyncing) " ..." else ""
                             CmdText(
-                                text = "● YTM CMD CONFIG$suffix",
+                                text = "● CTRL_MUSIC CONFIG$suffix",
                                 color = palette.cmdGreenText,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
@@ -301,7 +306,7 @@ private fun CmdConfigApp() {
                     Spacer(modifier = Modifier.height(8.dp))
 
                     DotMatrixBanner(
-                        text = "YTM CMD",
+                        text = "CTRL_MUSIC",
                         textColor = palette.textPrimary,
                         preserveAccents = savedConfig.preserveDotAccents,
                         maxWidthDp = LocalConfiguration.current.screenWidthDp.toFloat() - 60f
@@ -456,7 +461,7 @@ private fun CmdConfigApp() {
                                 }
                             }
                         },
-                        onExportJson = { exportLauncher.launch("ytm_cmd_config.json") },
+                        onExportJson = { exportLauncher.launch("ctrl_music_config.json") },
                         onImportJson = {
                             importLauncher.launch(
                                 arrayOf("application/json", "text/plain", "application/octet-stream")
@@ -1144,7 +1149,11 @@ private fun SeedsTabContent(
                 height = 30.dp,
                 fontSize = 9.sp,
                 onClick = {
-                    if (nowTitle.isBlank() || nowTitle == "YTM CMD" || nowArtist.isBlank()) {
+                    if (nowTitle.isBlank() ||
+                        nowTitle == TrackConstants.DEFAULT_TITLE ||
+                        nowArtist.isBlank() ||
+                        nowArtist == TrackConstants.DEFAULT_ARTIST
+                    ) {
                         onError("Aucune piste en cours détectée.")
                     } else if (!WidgetConfigStore.canAddSeedForStyle(savedConfig, targetStyleId)) {
                         onError("Limite de ${WidgetConfigStore.MAX_SEEDS_PER_STYLE} inspirations atteinte pour $targetLabel.")

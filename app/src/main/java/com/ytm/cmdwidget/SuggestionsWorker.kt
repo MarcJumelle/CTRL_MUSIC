@@ -8,6 +8,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import kotlinx.coroutines.CancellationException
 
 class SuggestionsWorker(
     appContext: Context,
@@ -30,6 +31,8 @@ class SuggestionsWorker(
                 isCancelled = { isStopped }
             )
             Result.success()
+        } catch (ce: CancellationException) {
+            throw ce
         } catch (_: Exception) {
             Result.success()
         } finally {

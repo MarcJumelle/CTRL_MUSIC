@@ -77,6 +77,8 @@ object MusicRepository {
     private const val MAX_NP_CACHE_FILES = 60
     private const val POOL_MAX_AGE_MS = 6L * 60L * 60L * 1000L
     private const val MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024
+    private const val MAX_HTTP_BYTES = 2 * 1024 * 1024
+    private const val MAX_RSS_ENTRIES = 100
     private const val AMBIENT_ALGO_VERSION = 2
     private const val LAUNCH_MATCH_WINDOW_MS = 15_000L
     private const val MAX_RECENT_SLOT_IDS = 40
@@ -154,7 +156,7 @@ object MusicRepository {
     }
 
     private fun artCacheFile(context: Context, videoId: String): File =
-        File(context.cacheDir, "art_$videoId.jpg")
+        SecurityUtils.safeCacheFile(context.cacheDir, "art_", videoId, ".jpg")
 
     private fun currentCoverFile(context: Context): File =
         File(context.cacheDir, "current_cover.jpg")
@@ -1092,15 +1094,16 @@ object MusicRepository {
     private fun downloadAndDecodeSquareBitmap(urlString: String): Bitmap? {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 3500
-                readTimeout = 3500
-                setRequestProperty("User-Agent", "Mozilla/5.0")
-            }
+            conn = SecurityUtils.openSafeHttpsConnection(
+                urlString = urlString,
+                timeoutMs = 3500,
+                headers = mapOf("User-Agent" to "CTRL_MUSIC/2.1 (Android)")
+            ) ?: return null
             if (conn.responseCode != HttpURLConnection.HTTP_OK) return null
-            val bytes = conn.inputStream.use { readBytesWithLimit(it, MAX_DOWNLOAD_BYTES) } ?: return null
+            val bytes = conn.inputStream.use { SecurityUtils.readBytesWithLimit(it, MAX_DOWNLOAD_BYTES) } ?: return null
             val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
             val opts = BitmapFactory.Options().apply {
                 inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, TrackConstants.COVER_SIZE_PX)
             }
@@ -1113,20 +1116,6 @@ object MusicRepository {
         } finally {
             conn?.disconnect()
         }
-    }
-
-        private fun readBytesWithLimit(input: InputStream, maxBytes: Int): ByteArray? {
-        val buffer = ByteArray(8192)
-        val out = ByteArrayOutputStream()
-        var total = 0
-        while (true) {
-            val read = input.read(buffer)
-            if (read == -1) break
-            total += read
-            if (total > maxBytes) return null
-            out.write(buffer, 0, read)
-        }
-        return out.toByteArray()
     }
 
     private fun calculateInSampleSize(width: Int, height: Int, reqSize: Int): Int {
@@ -1222,13 +1211,13 @@ object MusicRepository {
     private fun httpGetString(urlString: String): String? {
         var conn: HttpURLConnection? = null
         return try {
-            conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 4000
-                readTimeout = 4000
-                setRequestProperty("User-Agent", "Mozilla/5.0")
-            }
+            conn = SecurityUtils.openSafeHttpsConnection(
+                urlString = urlString,
+                timeoutMs = 4000,
+                headers = mapOf("User-Agent" to "CTRL_MUSIC/2.1 (Android)")
+            ) ?: return null
             if (conn.responseCode == HttpURLConnection.HTTP_OK) {
-                conn.inputStream.bufferedReader().use { it.readText() }
+                conn.inputStream.use { SecurityUtils.readBytesWithLimit(it, MAX_HTTP_BYTES)?.toString(Charsets.UTF_8) }
             } else null
         } catch (_: Exception) {
             null
@@ -1251,7 +1240,7 @@ object MusicRepository {
             var title = ""
             var author = ""
 
-            while (eventType != XmlPullParser.END_DOCUMENT) {
+            while (eventType != XmlPullParser.END_DOCUMENT && list.size < MAX_RSS_ENTRIES) {
                 when (eventType) {
                     XmlPullParser.START_TAG -> {
                         currentTag = parser.name ?: ""
@@ -1274,7 +1263,7 @@ object MusicRepository {
                         if (parser.name == "entry" && insideEntry) {
                             val cleanId = videoId.trim()
                             val cleanTitle = title.trim()
-                            if (cleanId.isNotBlank() && TrackUtils.isValidRssTitle(cleanTitle)) {
+                            if (SecurityUtils.isValidYoutubeVideoId(cleanId) && TrackUtils.isValidRssTitle(cleanTitle)) {
                                 list.add(
                                     TrackSuggestion(
                                         videoId = cleanId,

@@ -617,7 +617,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
-                        text = "YTM",
+                        text = "CTRL",
                         style = TextStyle(
                             color = ColorProvider(cmdGreen),
                             fontSize = 11.sp,
@@ -856,8 +856,8 @@ private fun openBrowserFallback(
     track: TrackSuggestion,
     directVideoId: String?
 ): Boolean {
-    val fallbackUri = if (!directVideoId.isNullOrBlank()) {
-        Uri.parse("https://music.youtube.com/watch?v=$directVideoId")
+    val fallbackUri = if (SecurityUtils.isValidYoutubeVideoId(directVideoId)) {
+        Uri.parse("https://music.youtube.com/watch?v=${directVideoId!!.trim()}")
     } else {
         val searchQuery = "${track.artist} ${track.title}".trim()
         val q = URLEncoder.encode(searchQuery, "UTF-8")

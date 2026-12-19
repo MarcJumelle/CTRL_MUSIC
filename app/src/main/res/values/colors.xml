@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_bg">#FF080808</color>
+    <color name="ic_launcher_bg">#FF000000</color>
     <color name="oled_black">#FF000000</color>
     <color name="card_bg">#FF141414</color>
     <color name="pill_dark">#FF1D1D1D</color>
