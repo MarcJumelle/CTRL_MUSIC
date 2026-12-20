@@ -42,19 +42,24 @@ class MusicListenerService : NotificationListenerService() {
     private var activeController: MediaController? = null
     private var progressTickerJob: Job? = null
     private var screenOnReceiverRegistered = false
+    private var elapsedSinceRealSyncMs: Long = 0L
+    private var lastKnownTrackKey: String = ""
 
     private val screenOnReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action != Intent.ACTION_SCREEN_ON) return
             val ctrl = activeController ?: getActivePlayerController(applicationContext)
             if (ctrl != null) attachController(ctrl)
-            updateTickerForController(ctrl)
+            elapsedSinceRealSyncMs = 0L
             if (ctrl != null && isActivelyPlaying(runCatching { ctrl.playbackState?.state }.getOrNull())) {
                 serviceScope.launch {
                     syncFromControllerSuspend(applicationContext, ctrl)
                     MusicRepository.emitProgressTick()
                     YtmGlanceWidget().updateAll(applicationContext)
                 }
+                startProgressTicker()
+            } else {
+                stopProgressTicker()
             }
         }
     }
@@ -64,41 +69,64 @@ class MusicListenerService : NotificationListenerService() {
             val config = WidgetConfigStore.get(applicationContext)
             val best = pickBestController(controllers, config)
             attachController(best)
+            elapsedSinceRealSyncMs = 0L
             updateTickerForController(best)
             serviceScope.launch {
                 syncFromControllerSuspend(applicationContext, best)
+                MusicRepository.emitProgressTick()
             }
         }
 
     private val controllerCallback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) {
+            val newKey = extractTrackKey(metadata)
+            val trackChanged = newKey.isNotEmpty() && newKey != lastKnownTrackKey
+            if (trackChanged) {
+                lastKnownTrackKey = newKey
+                // Changement de piste : resynchronise immédiatement la vraie position et repart à 0 pour les 10 s
+                elapsedSinceRealSyncMs = 0L
+            }
             updateTickerForController(activeController)
             serviceScope.launch {
                 syncFromControllerSuspend(applicationContext, activeController)
                 MusicRepository.emitProgressTick()
+                if (trackChanged) {
+                    YtmGlanceWidget().updateAll(applicationContext)
+                }
             }
         }
 
         override fun onPlaybackStateChanged(state: PlaybackState?) {
-            updateTickerForController(activeController)
+            val playing = isActivelyPlaying(state?.state)
+            elapsedSinceRealSyncMs = 0L
+            if (!playing) {
+                // Pause / arrêt : fige immédiatement la barre sur la vraie position actuelle
+                stopProgressTicker()
+            }
             serviceScope.launch {
                 syncFromControllerSuspend(applicationContext, activeController)
                 MusicRepository.emitProgressTick()
                 YtmGlanceWidget().updateAll(applicationContext)
+            }
+            if (playing) {
+                startProgressTicker()
             }
         }
 
         override fun onSessionDestroyed() {
             val fallback = getActivePlayerController(applicationContext)
             attachController(fallback)
+            elapsedSinceRealSyncMs = 0L
             updateTickerForController(fallback)
             serviceScope.launch {
                 if (fallback == null) {
+                    lastKnownTrackKey = ""
                     MusicRepository.updatePlayingFlag(applicationContext, false)
                     MusicRepository.emitProgressTick()
                     YtmGlanceWidget().updateAll(applicationContext)
                 } else {
                     syncFromControllerSuspend(applicationContext, fallback)
+                    MusicRepository.emitProgressTick()
                 }
             }
         }
@@ -187,20 +215,46 @@ class MusicListenerService : NotificationListenerService() {
         }
     }
 
+    private fun extractTrackKey(meta: MediaMetadata?): String {
+        if (meta == null) return ""
+        val rawTitle = meta.getString(MediaMetadata.METADATA_KEY_TITLE)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)
+            ?: return ""
+        val rawArtist = meta.getString(MediaMetadata.METADATA_KEY_ARTIST)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_ALBUM_ARTIST)
+            ?: meta.getString(MediaMetadata.METADATA_KEY_DISPLAY_SUBTITLE)
+            ?: ""
+        return TrackUtils.normalizeTrackKey(rawTitle, rawArtist)
+    }
+
     private fun startProgressTicker() {
         if (progressTickerJob?.isActive == true) return
         progressTickerJob = serviceScope.launch {
             val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
             while (isActive) {
-                delay(PROGRESS_TICK_MS)
+                delay(SIM_TICK_MS)
                 val ctrl = activeController ?: break
-                val playing = isActivelyPlaying(runCatching { ctrl.playbackState?.state }.getOrNull())
-                if (!playing) break
-                // Rafraîchit la barre uniquement écran allumé pour préserver la batterie
+                elapsedSinceRealSyncMs += SIM_TICK_MS
+                val shouldRealSync = elapsedSinceRealSyncMs >= REAL_SYNC_MS
+                // Simulation locale pure chaque seconde écran allumé (aucun appel MediaSession ni disque)
                 if (pm?.isInteractive != false) {
-                    syncFromControllerSuspend(applicationContext, ctrl)
-                    MusicRepository.emitProgressTick()
-                    YtmGlanceWidget().updateAll(applicationContext)
+                    if (shouldRealSync) {
+                        elapsedSinceRealSyncMs = 0L
+                        val stillPlaying = isActivelyPlaying(runCatching { ctrl.playbackState?.state }.getOrNull())
+                        syncFromControllerSuspend(applicationContext, ctrl)
+                        MusicRepository.emitProgressTick()
+                        YtmGlanceWidget().updateAll(applicationContext)
+                        if (!stillPlaying) break
+                    } else {
+                        MusicRepository.emitProgressTick()
+                    }
+                } else if (shouldRealSync) {
+                    // Écran éteint : vérifie seulement si la lecture s'est arrêtée pour couper la boucle proprement
+                    elapsedSinceRealSyncMs = 0L
+                    if (!isActivelyPlaying(runCatching { ctrl.playbackState?.state }.getOrNull())) {
+                        syncFromControllerSuspend(applicationContext, ctrl)
+                        break
+                    }
                 }
             }
             progressTickerJob = null
@@ -210,6 +264,7 @@ class MusicListenerService : NotificationListenerService() {
     private fun stopProgressTicker() {
         progressTickerJob?.cancel()
         progressTickerJob = null
+        elapsedSinceRealSyncMs = 0L
     }
 
     private fun detachListeners() {
@@ -226,7 +281,8 @@ class MusicListenerService : NotificationListenerService() {
     }
 
     companion object {
-        private const val PROGRESS_TICK_MS = 5_000L
+        private const val SIM_TICK_MS = 1_000L
+        private const val REAL_SYNC_MS = 10_000L
 
         private fun scoreController(controller: MediaController): Int {
             val pbState = runCatching { controller.playbackState }.getOrNull()

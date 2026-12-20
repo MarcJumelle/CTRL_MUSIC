@@ -94,6 +94,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         SuggestionsWorker.schedulePeriodic(applicationContext)
+        SuggestionsWorker.enqueuePreloadAllStyles(applicationContext)
         WindowCompat.getInsetsController(window, window.decorView).apply {
             isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = false
@@ -316,8 +317,12 @@ private fun CmdConfigApp() {
                     .takeIf { it in enabledIds }
                     ?: enabledIds.first()
                 DeezerRecommendationEngine.applyConfigSeeds(context, savedConfig.seeds)
+                if (forceNetwork) {
+                    MusicRepository.clearAllCachedSets(context)
+                }
                 YtmGlanceWidget().updateAll(context)
                 SuggestionsWorker.enqueue(context, style = styleId, forceNetwork = forceNetwork)
+                SuggestionsWorker.enqueuePreloadAllStyles(context, forceNetwork = false)
             }
             reloadNowPlaying()
             statusMessage = message
@@ -507,6 +512,7 @@ private fun CmdConfigApp() {
                                     YtmGlanceWidget().updateAll(context)
                                     changedQueryStyleIds.forEach { sid ->
                                         if (sid in enabledIds) {
+                                            MusicRepository.clearCachedSetsForStyle(context, sid)
                                             SuggestionsWorker.enqueue(context, style = sid, forceNetwork = true)
                                         }
                                     }
@@ -535,7 +541,11 @@ private fun CmdConfigApp() {
                                     )
                                     DeezerRecommendationEngine.applyConfigSeeds(context, next.seeds)
                                     if (targetStyleId != null) {
+                                        MusicRepository.clearCachedSetsForStyle(context, targetStyleId)
                                         SuggestionsWorker.enqueue(context, style = targetStyleId, forceNetwork = true)
+                                    } else {
+                                        MusicRepository.clearAllCachedSets(context)
+                                        SuggestionsWorker.enqueuePreloadAllStyles(context, forceNetwork = true)
                                     }
                                     YtmGlanceWidget().updateAll(context)
                                 }

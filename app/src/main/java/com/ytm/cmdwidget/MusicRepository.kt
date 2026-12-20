@@ -95,6 +95,7 @@ object MusicRepository {
     private const val AMBIENT_ALGO_VERSION = 2
     private const val LAUNCH_MATCH_WINDOW_MS = 15_000L
     private const val MAX_RECENT_SLOT_IDS = 40
+    const val TARGET_CACHED_SETS = 5
 
     private const val COVER_SOURCE_NONE = "none"
     private const val COVER_SOURCE_YTM = "ytm"
@@ -183,6 +184,11 @@ object MusicRepository {
     private fun styleLastSlotsFile(context: Context, style: String): File {
         val safeName = style.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "_")
         return File(context.cacheDir, "slots_$safeName.json")
+    }
+
+    private fun styleCachedSetsFile(context: Context, style: String): File {
+        val safeName = style.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "_")
+        return File(context.cacheDir, "sets_v1_$safeName.json")
     }
 
     private fun artCacheFile(context: Context, videoId: String): File =
@@ -459,7 +465,7 @@ object MusicRepository {
                 isPlaying = prevPlaying,
                 nowMs = nowMs
             )
-            val positionJumped = safeDuration > 0L && kotlin.math.abs(estimatedPrevPos - safePosition) >= 5_000L
+            val positionJumped = safeDuration > 0L && kotlin.math.abs(estimatedPrevPos - safePosition) >= 1_500L
             val timingChanged = prevDuration != safeDuration || prevSource != safeSource || positionJumped || prevPlaying != playing || trackChanged
 
             val changed = prevKey != normKey ||
@@ -895,16 +901,29 @@ object MusicRepository {
                     hasLegacyRssPool ||
                     (System.currentTimeMillis() - poolFile.lastModified() > POOL_MAX_AGE_MS)
 
+                val queueSets = loadCachedSetsFromDisk(ctx, newStyle)
+                    .map { set -> filterValidSet(set, disliked) }
+                    .filter { it.size == TrackConstants.SLOTS_COUNT }
+
+                var remainingQueue = queueSets
+                val immediateBase = when {
+                    cachedSlots.size == TrackConstants.SLOTS_COUNT && !hasLegacyRssPool -> cachedSlots
+                    remainingQueue.isNotEmpty() -> {
+                        val popped = remainingQueue.first()
+                        remainingQueue = remainingQueue.drop(1)
+                        saveCachedSetsToDisk(ctx, newStyle, remainingQueue)
+                        popped
+                    }
+                    pool.isNotEmpty() -> DeezerRecommendationEngine.selectDiverseSuggestions(
+                        pool, liked, disliked, recentIds
+                    ).ifEmpty { TrackConstants.fallbackTracksFor(newStyle) }
+                    else -> TrackConstants.fallbackTracksFor(newStyle)
+                }
+
                 val immediateSlots = ensureBackupInspirationIncluded(
                     ctx = ctx,
                     style = newStyle,
-                    selected = when {
-                        cachedSlots.size == TrackConstants.SLOTS_COUNT && !hasLegacyRssPool -> cachedSlots
-                        pool.isNotEmpty() -> DeezerRecommendationEngine.selectDiverseSuggestions(
-                            pool, liked, disliked, recentIds
-                        ).ifEmpty { TrackConstants.fallbackTracksFor(newStyle) }
-                        else -> TrackConstants.fallbackTracksFor(newStyle)
-                    },
+                    selected = immediateBase,
                     disliked = disliked,
                     excludeVideoIds = recentIds
                 )
@@ -913,7 +932,8 @@ object MusicRepository {
                 val missingYtId = isOnline(ctx) && immediateSlots.any {
                     DeezerRecommendationEngine.needsYoutubeIdPrefetch(ctx, it.videoId)
                 }
-                val needsWork = pool.isEmpty() || poolExpired || missingArt || missingYtId
+                val needsRefill = remainingQueue.size < TARGET_CACHED_SETS
+                val needsWork = pool.isEmpty() || poolExpired || missingArt || missingYtId || needsRefill
 
                 val json = serializeTracksToJson(immediateSlots)
                 writeTextSafely(styleLastSlotsFile(ctx, newStyle), json)
@@ -928,6 +948,285 @@ object MusicRepository {
                 needsWork
             }
         }
+
+    /**
+     * Consomme instantanément le prochain set de 4 recommandations prêt dans le cache disque
+     * (pochettes + IDs déjà préchargés) pour un rafraîchissement sans attente.
+     * Retourne `true` si un set prêt a été affiché immédiatement, sinon `false`.
+     */
+    suspend fun consumeNextCachedSet(context: Context, style: String): Boolean =
+        withContext(Dispatchers.IO) {
+            val ctx = appContext(context)
+            ioMutex.withLock {
+                val prefs = ctx.dataStore.data.first()
+                val disliked = prefs[KEY_DISLIKED_KEYS] ?: emptySet()
+                val recentIds = prefs[KEY_RECENT_SLOT_IDS]
+                    ?.split(",")
+                    ?.filter { it.isNotBlank() }
+                    ?.toMutableList()
+                    ?: mutableListOf()
+
+                val rawQueue = loadCachedSetsFromDisk(ctx, style)
+                val validQueue = rawQueue
+                    .map { set -> filterValidSet(set, disliked) }
+                    .filter { it.size == TrackConstants.SLOTS_COUNT }
+
+                if (validQueue.isEmpty()) {
+                    if (rawQueue.isNotEmpty()) saveCachedSetsToDisk(ctx, style, emptyList())
+                    return@withLock false
+                }
+
+                val nextSet = validQueue.first()
+                val remaining = validQueue.drop(1)
+                saveCachedSetsToDisk(ctx, style, remaining)
+
+                nextSet.forEach { t ->
+                    recentIds.remove(t.videoId)
+                    recentIds.add(t.videoId)
+                }
+                while (recentIds.size > MAX_RECENT_SLOT_IDS) {
+                    recentIds.removeAt(0)
+                }
+
+                val json = serializeTracksToJson(nextSet)
+                writeTextSafely(styleLastSlotsFile(ctx, style), json)
+                ctx.dataStore.edit { editPrefs ->
+                    editPrefs[KEY_ACTIVE_STYLE] = style
+                    editPrefs[KEY_CURRENT_SLOTS_JSON] = json
+                    editPrefs[KEY_SLOTS_VERSION] = System.currentTimeMillis()
+                    editPrefs[KEY_RECENT_SLOT_IDS] = recentIds.joinToString(",")
+                    editPrefs[KEY_IS_REFRESHING] = false
+                    editPrefs.remove(KEY_RADIO_SEED_LABEL)
+                }
+                true
+            }
+        }
+
+    /** Vide la file des 5 sets préchargés pour [style] (ex. après modification des Inspirations). */
+    suspend fun clearCachedSetsForStyle(context: Context, style: String) = withContext(Dispatchers.IO) {
+        val ctx = appContext(context)
+        ioMutex.withLock {
+            runCatching { styleCachedSetsFile(ctx, style).delete() }
+            runCatching { stylePoolCacheFile(ctx, style).delete() }
+        }
+    }
+
+    /** Vide la file des sets préchargés de tous les genres (ex. synchronisation globale forcée). */
+    suspend fun clearAllCachedSets(context: Context) = withContext(Dispatchers.IO) {
+        val ctx = appContext(context)
+        ioMutex.withLock {
+            ctx.cacheDir.listFiles()?.forEach { file ->
+                if (file.name.startsWith("sets_v1_") || file.name.startsWith("pool_v3_")) {
+                    runCatching { file.delete() }
+                }
+            }
+        }
+    }
+
+    /**
+     * Remplit en arrière-plan le cache disque de [style] jusqu'à disposer de [targetSets] sets
+     * prêts (4 titres + 1 Inspiration de secours + pochettes + IDs YouTube préchargés).
+     * Si les slots actuellement affichés sont encore vides ou issus du catalogue de secours,
+     * met aussi à jour immédiatement l'affichage dès le premier set construit.
+     */
+    suspend fun ensureCachedSetsForStyle(
+        context: Context,
+        style: String,
+        targetSets: Int = TARGET_CACHED_SETS,
+        forceRefreshPool: Boolean = false,
+        isCancelled: () -> Boolean = { false },
+        onActiveSlotsUpdated: suspend () -> Unit = {}
+    ) = withContext(Dispatchers.IO) {
+        val ctx = appContext(context)
+        if (!isOnline(ctx) || isCancelled()) return@withContext
+
+        val initialPrefs = ctx.dataStore.data.first()
+        val disliked = initialPrefs[KEY_DISLIKED_KEYS] ?: emptySet()
+        val liked = initialPrefs[KEY_LIKED_KEYS] ?: emptySet()
+        val recentIds = initialPrefs[KEY_RECENT_SLOT_IDS]
+            ?.split(",")
+            ?.filter { it.isNotBlank() }
+            ?.toSet()
+            ?: emptySet()
+
+        val poolFile = stylePoolCacheFile(ctx, style)
+        var pool = loadPoolFromDisk(ctx, style)
+        val hasLegacyRssPool = pool.isNotEmpty() &&
+            pool.none { DeezerRecommendationEngine.isExternalRecId(it.videoId) }
+        val poolExpired = !poolFile.exists() ||
+            hasLegacyRssPool ||
+            (System.currentTimeMillis() - poolFile.lastModified() > POOL_MAX_AGE_MS)
+
+        if (forceRefreshPool || pool.isEmpty() || poolExpired) {
+            val fetchedDeezer = DeezerRecommendationEngine.buildPoolForStyle(ctx, style, isCancelled)
+            val fetched = if (fetchedDeezer.isNotEmpty()) {
+                fetchedDeezer
+            } else {
+                val playlistId = TrackConstants.optionalPlaylistIdFor(style)
+                val xml = if (playlistId != null) {
+                    httpGetString("https://www.youtube.com/feeds/videos.xml?playlist_id=$playlistId")
+                } else {
+                    null
+                }
+                if (!xml.isNullOrBlank()) parseRssXml(xml, style) else emptyList()
+            }
+            if (fetched.isNotEmpty()) {
+                pool = fetched
+                ioMutex.withLock {
+                    writeTextSafely(poolFile, serializeTracksToJson(fetched))
+                }
+            }
+        }
+
+        if (pool.isEmpty() || isCancelled()) return@withContext
+
+        // Si le genre ne possède pas encore de vrais slots externes (ex. première installation),
+        // on pousse tout de suite un premier set complet pour éviter d'attendre tous les genres.
+        val fallbackIds = TrackConstants.fallbackTracksFor(style).map { it.videoId }.toSet()
+        val currentSavedSlots = loadSavedStyleSlots(ctx, style)
+        val needsImmediateSlots = currentSavedSlots.size < TrackConstants.SLOTS_COUNT ||
+            currentSavedSlots.none { DeezerRecommendationEngine.isExternalRecId(it.videoId) } ||
+            currentSavedSlots.all { it.videoId in fallbackIds }
+
+        val queue = ioMutex.withLock {
+            loadCachedSetsFromDisk(ctx, style)
+                .map { set -> filterValidSet(set, disliked) }
+                .filter { it.size == TrackConstants.SLOTS_COUNT }
+                .toMutableList()
+        }
+
+        val usedInQueue = mutableSetOf<String>()
+        usedInQueue.addAll(recentIds)
+        currentSavedSlots.forEach { usedInQueue.add(it.videoId) }
+        queue.flatten().forEach { usedInQueue.add(it.videoId) }
+
+        if (needsImmediateSlots && !isCancelled()) {
+            val firstSelected = ensureBackupInspirationIncluded(
+                ctx = ctx,
+                style = style,
+                selected = DeezerRecommendationEngine.selectDiverseSuggestions(
+                    pool = pool,
+                    likedKeys = liked,
+                    dislikedKeys = disliked,
+                    excludeVideoIds = usedInQueue
+                ).ifEmpty {
+                    DeezerRecommendationEngine.selectDiverseSuggestions(pool, liked, disliked)
+                },
+                disliked = disliked,
+                excludeVideoIds = usedInQueue
+            )
+            if (firstSelected.isNotEmpty()) {
+                prefetchSetAssets(ctx, firstSelected, isCancelled)
+                if (!isCancelled()) {
+                    var updatedActive = false
+                    ioMutex.withLock {
+                        val json = serializeTracksToJson(firstSelected)
+                        writeTextSafely(styleLastSlotsFile(ctx, style), json)
+                        val active = ctx.dataStore.data.first()[KEY_ACTIVE_STYLE] ?: TrackConstants.DEFAULT_STYLE
+                        if (active == style) {
+                            ctx.dataStore.edit { editPrefs ->
+                                editPrefs[KEY_CURRENT_SLOTS_JSON] = json
+                                editPrefs[KEY_SLOTS_VERSION] = System.currentTimeMillis()
+                                editPrefs[KEY_IS_REFRESHING] = false
+                                editPrefs.remove(KEY_RADIO_SEED_LABEL)
+                            }
+                            updatedActive = true
+                        }
+                    }
+                    firstSelected.forEach { usedInQueue.add(it.videoId) }
+                    if (updatedActive) onActiveSlotsUpdated()
+                }
+            }
+        }
+
+        while (queue.size < targetSets && !isCancelled()) {
+            val candidateBase = DeezerRecommendationEngine.selectDiverseSuggestions(
+                pool = pool,
+                likedKeys = liked,
+                dislikedKeys = disliked,
+                excludeVideoIds = usedInQueue
+            ).ifEmpty {
+                DeezerRecommendationEngine.selectDiverseSuggestions(
+                    pool = pool,
+                    likedKeys = liked,
+                    dislikedKeys = disliked,
+                    excludeVideoIds = queue.lastOrNull()?.map { it.videoId }?.toSet().orEmpty()
+                )
+            }
+            if (candidateBase.isEmpty()) break
+
+            val readySet = ensureBackupInspirationIncluded(
+                ctx = ctx,
+                style = style,
+                selected = candidateBase,
+                disliked = disliked,
+                excludeVideoIds = usedInQueue
+            )
+            if (readySet.size < TrackConstants.SLOTS_COUNT) break
+
+            prefetchSetAssets(ctx, readySet, isCancelled)
+            if (isCancelled()) break
+
+            queue.add(readySet)
+            readySet.forEach { usedInQueue.add(it.videoId) }
+
+            ioMutex.withLock {
+                saveCachedSetsToDisk(ctx, style, queue)
+            }
+        }
+    }
+
+    /** Précharge les 5 sets de recommandations pour tous les genres actifs (genre affiché en priorité). */
+    suspend fun preloadAllEnabledStyles(
+        context: Context,
+        forceRefreshPool: Boolean = false,
+        isCancelled: () -> Boolean = { false },
+        onActiveSlotsUpdated: suspend () -> Unit = {}
+    ) = withContext(Dispatchers.IO) {
+        val ctx = appContext(context)
+        if (!isOnline(ctx) || isCancelled()) return@withContext
+        val active = getActiveStyle(ctx)
+        val enabledIds = WidgetConfigStore.get(ctx).enabledStyles().map { it.id }
+        val ordered = buildList {
+            if (active in enabledIds) add(active)
+            enabledIds.forEach { id -> if (id != active) add(id) }
+        }
+        for (styleId in ordered) {
+            if (isCancelled()) return@withContext
+            ensureCachedSetsForStyle(
+                context = ctx,
+                style = styleId,
+                targetSets = TARGET_CACHED_SETS,
+                forceRefreshPool = forceRefreshPool,
+                isCancelled = isCancelled,
+                onActiveSlotsUpdated = onActiveSlotsUpdated
+            )
+        }
+    }
+
+    private suspend fun prefetchSetAssets(
+        ctx: Context,
+        tracks: List<TrackSuggestion>,
+        isCancelled: () -> Boolean
+    ) {
+        coroutineScope {
+            tracks.map { track ->
+                async(Dispatchers.IO) {
+                    if (!isCancelled()) {
+                        fetchAndCacheSquareAlbumArt(ctx, track)
+                    }
+                    if (!isCancelled() &&
+                        DeezerRecommendationEngine.needsYoutubeIdPrefetch(ctx, track.videoId)
+                    ) {
+                        DeezerRecommendationEngine.resolveYoutubeVideoId(ctx, track)
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    private fun filterValidSet(set: List<TrackSuggestion>, disliked: Set<String>): List<TrackSuggestion> =
+        set.filter { it.videoId !in disliked && TrackUtils.normalizeTrackKey(it.title, it.artist) !in disliked }
 
     suspend fun setRefreshing(context: Context, style: String, refreshing: Boolean) =
         withContext(Dispatchers.IO) {
@@ -1536,6 +1835,31 @@ object MusicRepository {
         } catch (_: Exception) {
             emptyList()
         }
+    }
+
+    private fun loadCachedSetsFromDisk(context: Context, style: String): List<List<TrackSuggestion>> {
+        return try {
+            val file = styleCachedSetsFile(context, style)
+            if (!file.exists()) return emptyList()
+            val outer = JSONArray(file.readText())
+            buildList {
+                for (i in 0 until outer.length()) {
+                    val inner = outer.optJSONArray(i) ?: continue
+                    val parsed = parseTracksFromJson(inner.toString())
+                    if (parsed.isNotEmpty()) add(parsed)
+                }
+            }
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
+    private fun saveCachedSetsToDisk(context: Context, style: String, sets: List<List<TrackSuggestion>>) {
+        val outer = JSONArray()
+        sets.forEach { set ->
+            outer.put(JSONArray(serializeTracksToJson(set)))
+        }
+        writeTextSafely(styleCachedSetsFile(context, style), outer.toString())
     }
 
     private fun saveBitmapAtomically(target: File, bmp: Bitmap): Boolean {

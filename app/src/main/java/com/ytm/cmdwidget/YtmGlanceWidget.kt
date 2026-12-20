@@ -16,6 +16,7 @@ import android.view.KeyEvent
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.Dp
@@ -75,6 +76,7 @@ class YtmWidgetReceiver : GlanceAppWidgetReceiver() {
     override fun onEnabled(context: Context) {
         super.onEnabled(context)
         SuggestionsWorker.schedulePeriodic(context)
+        SuggestionsWorker.enqueuePreloadAllStyles(context)
     }
 }
 
@@ -176,15 +178,17 @@ class YtmGlanceWidget : GlanceAppWidget() {
     ) {
         val context = LocalContext.current
         val density = context.resources.displayMetrics.density
-        val titleBmp = DotMatrixRenderer.renderTitleBitmap(
-            context = context,
-            rawText = title,
-            maxWidthDp = maxWidthDp.coerceAtLeast(80f),
-            textColor = textColor.toArgb(),
-            offDotColor = if (showOffDots) 0x1AFFFFFF else 0x00000000,
-            preserveAccents = preserveAccents,
-            dotDensity = dotDensity
-        )
+        val titleBmp = remember(title, maxWidthDp, textColor, preserveAccents, showOffDots, dotDensity) {
+            DotMatrixRenderer.renderTitleBitmap(
+                context = context,
+                rawText = title,
+                maxWidthDp = maxWidthDp.coerceAtLeast(80f),
+                textColor = textColor.toArgb(),
+                offDotColor = if (showOffDots) 0x1AFFFFFF else 0x00000000,
+                preserveAccents = preserveAccents,
+                dotDensity = dotDensity
+            )
+        }
         Image(
             provider = ImageProvider(titleBmp),
             contentDescription = title,
@@ -222,14 +226,17 @@ class YtmGlanceWidget : GlanceAppWidget() {
         }
         val reservedForText = if (showTimestamps && playback.durationMs > 0L) 66f else 0f
         val effectiveWidthDp = (barWidthDp - reservedForText).coerceAtLeast(52f)
-        val progressBmp = DotMatrixRenderer.renderProgressBarBitmap(
-            context = context,
-            widthDp = effectiveWidthDp,
-            progress = fraction,
-            accentColor = accentColor.toArgb(),
-            offDotColor = if (showOffDots) 0x26FFFFFF else 0x14FFFFFF,
-            dotDensity = dotDensity
-        )
+        val barStep = (fraction * effectiveWidthDp.coerceAtLeast(1f)).toInt()
+        val progressBmp = remember(effectiveWidthDp, barStep, accentColor, showOffDots, dotDensity) {
+            DotMatrixRenderer.renderProgressBarBitmap(
+                context = context,
+                widthDp = effectiveWidthDp,
+                progress = fraction,
+                accentColor = accentColor.toArgb(),
+                offDotColor = if (showOffDots) 0x26FFFFFF else 0x14FFFFFF,
+                dotDensity = dotDensity
+            )
+        }
         Row(
             modifier = GlanceModifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically
@@ -1167,7 +1174,7 @@ class SelectStyleAction : ActionCallback {
         val needsWork = MusicRepository.switchStyleLocally(context, style)
         YtmGlanceWidget().updateAll(context)
         if (needsWork) {
-            SuggestionsWorker.enqueue(context, style = style, forceNetwork = false)
+            SuggestionsWorker.enqueueRefill(context, style = style, forceNetwork = false)
         }
     }
 }
@@ -1175,7 +1182,14 @@ class SelectStyleAction : ActionCallback {
 class RefreshSuggestionsAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val style = MusicRepository.getActiveStyle(context)
-        SuggestionsWorker.enqueue(context, style = style, forceNetwork = true)
+        val servedInstant = MusicRepository.consumeNextCachedSet(context, style)
+        if (servedInstant) {
+            YtmGlanceWidget().updateAll(context)
+            // Remplit silencieusement la file en arrière-plan pour garder toujours 5 sets d'avance
+            SuggestionsWorker.enqueueRefill(context, style = style, forceNetwork = false)
+        } else {
+            SuggestionsWorker.enqueue(context, style = style, forceNetwork = true)
+        }
     }
 }
 
