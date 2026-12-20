@@ -86,7 +86,8 @@ data class WidgetUiState(
  * les écritures concurrentes via un `Mutex`.
  */
 object MusicRepository {
-    private const val MAX_CACHE_FILES = 100
+    // 5 genres × (1 set affiché + 5 en avance) × 4 pochettes = 120 (+ marge pour la Radio similaire ≈)
+    private const val MAX_CACHE_FILES = 180
     private const val MAX_NP_CACHE_FILES = 60
     private const val POOL_MAX_AGE_MS = 6L * 60L * 60L * 1000L
     private const val MAX_DOWNLOAD_BYTES = 4 * 1024 * 1024
