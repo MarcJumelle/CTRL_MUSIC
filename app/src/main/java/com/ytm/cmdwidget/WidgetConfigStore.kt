@@ -145,6 +145,11 @@ data class WidgetConfig(
     }
 }
 
+/**
+ * Magasin central de configuration persisté en JSON (`widget_config.json`) avec exposition réactive
+ * via [StateFlow]. Gère les styles (1 à 5 actifs), les graines (seeds) Deezer, les thèmes visuels,
+ * la densité dot-matrix, le mode multi-lecteurs et l'import/export JSON (complet ou compact QR).
+ */
 object WidgetConfigStore {
 
     const val MAX_ACTIVE_STYLES = 5

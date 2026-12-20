@@ -10,9 +10,14 @@ import android.text.TextUtils
 import android.util.LruCache
 import kotlin.math.ceil
 
+/**
+ * Convertit un texte monospace système en bitmap matriciel à points circulaires (avec cache LRU).
+ * Complémentaire de [DotMatrixRenderer], utilisé pour les rendus compacts type Nothing OS.
+ */
 object NothingDotRenderer {
     private val cache = LruCache<String, Bitmap>(8)
 
+    /** Retourne depuis le cache ou rasterise [text] sur une grille régulière de points. */
     @Synchronized
     fun getOrRenderDotText(
         text: String,

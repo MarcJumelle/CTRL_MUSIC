@@ -82,6 +82,12 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/**
+ * Interface principale Jetpack Compose de CTRL_MUSIC structurée en 4 onglets :
+ * `GENRES` (styles actifs), `SEEDS` (morceaux d'inspiration et likes/dislikes),
+ * `THÈMES` (palettes, densité dot-matrix, aperçu en direct et QR code),
+ * `SYST.` (permissions, exclusion batterie, multi-lecteurs, sauvegarde auto et import/export JSON).
+ */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

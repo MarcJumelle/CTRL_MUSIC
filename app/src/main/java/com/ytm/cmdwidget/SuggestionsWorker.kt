@@ -15,6 +15,10 @@ import androidx.work.workDataOf
 import kotlinx.coroutines.CancellationException
 import java.util.concurrent.TimeUnit
 
+/**
+ * Worker WorkManager gérant le rafraîchissement des suggestions musicales en arrière-plan :
+ * mise à jour normale par style, Radio similaire (`≈`) autour du morceau actif, et tâche périodique 6 h.
+ */
 class SuggestionsWorker(
     appContext: Context,
     params: WorkerParameters
@@ -78,6 +82,7 @@ class SuggestionsWorker(
         const val KEY_RADIO_TITLE = "radio_title"
         const val KEY_RADIO_ARTIST = "radio_artist"
 
+        /** Planifie une mise à jour immédiate des 4 suggestions pour le [style] donné. */
         fun enqueue(context: Context, style: String, forceNetwork: Boolean) {
             val request = OneTimeWorkRequestBuilder<SuggestionsWorker>()
                 .setInputData(
@@ -96,6 +101,7 @@ class SuggestionsWorker(
             )
         }
 
+        /** Lance une session Radio similaire (`≈`) basée sur le morceau actuellement joué. */
         fun enqueueSimilarRadio(
             context: Context,
             style: String,

@@ -77,6 +77,11 @@ data class WidgetUiState(
     val radioLabel: String? = null
 )
 
+/**
+ * Source de vérité unique pour l'état de lecture, les 4 slots de suggestions, les likes/dislikes
+ * et le cache de pochettes (mémoire LRU + disque). S'appuie sur Jetpack DataStore et protège
+ * les écritures concurrentes via un `Mutex`.
+ */
 object MusicRepository {
     private const val MAX_CACHE_FILES = 100
     private const val MAX_NP_CACHE_FILES = 60

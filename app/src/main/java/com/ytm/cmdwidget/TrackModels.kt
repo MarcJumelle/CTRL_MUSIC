@@ -3,6 +3,7 @@ package com.ytm.cmdwidget
 import java.text.Normalizer
 import java.util.Locale
 
+/** Représente une suggestion musicale prête à être affichée dans l'un des 4 slots du widget. */
 data class TrackSuggestion(
     val videoId: String,
     val title: String,
@@ -18,6 +19,7 @@ data class PendingDislike(
     val videoId: String?
 )
 
+/** Constantes globales, playlists de secours et catalogue hors-ligne par style musical. */
 object TrackConstants {
     const val YTM_PACKAGE = "com.google.android.apps.youtube.music"
     const val DEFAULT_TITLE = "En attente de lecture..."
@@ -81,6 +83,7 @@ object TrackConstants {
         }
 }
 
+/** Fonctions pures de nettoyage, normalisation, sélection et formatage des pistes (couvertes par TrackUtilsTest). */
 object TrackUtils {
     private val BRACKETED_REGEX = Regex("\\(.*?\\)|\\[.*?\\]")
     private val NOISE_REGEX = Regex(
@@ -92,6 +95,7 @@ object TrackUtils {
     private val NON_ALNUM_REGEX = Regex("[^a-z0-9]+")
     private val MULTI_SPACE_REGEX = Regex("\\s+")
 
+    /** Construit une requête de recherche propre (retire « Official Video », « - Topic », crochets, etc.). */
     fun cleanTrackQuery(rawTitle: String, rawArtist: String): String {
         val cleanTitle = rawTitle
             .replace(BRACKETED_REGEX, " ")
@@ -111,6 +115,7 @@ object TrackUtils {
         }
     }
 
+    /** Génère une clé canonique sans accents ni ponctuation pour dédupliquer et croiser likes/dislikes. */
     fun normalizeTrackKey(rawTitle: String, rawArtist: String): String {
         val query = cleanTrackQuery(rawTitle, rawArtist)
         val noAccents = Normalizer.normalize(query, Normalizer.Form.NFD)
@@ -141,6 +146,7 @@ object TrackUtils {
         )
     }
 
+    /** Sélectionne jusqu'à [count] suggestions en excluant les titres masqués et en priorisant les titres aimés. */
     fun selectSuggestions(
         pool: List<TrackSuggestion>,
         likedKeys: Set<String>,
@@ -175,6 +181,7 @@ object TrackUtils {
         return candidates.take(count)
     }
 
+    /** Formate une durée en millisecondes en `m:ss` (ou `h:mm:ss` au-delà d'une heure). */
     fun formatDurationMs(ms: Long): String {
         val totalSec = (ms.coerceAtLeast(0L) / 1000L)
         val hours = totalSec / 3600L
@@ -187,6 +194,7 @@ object TrackUtils {
         }
     }
 
+    /** Interpole la position de lecture courante depuis le dernier horodatage reçu de la MediaSession. */
     fun computeLivePositionMs(
         positionMs: Long,
         durationMs: Long,

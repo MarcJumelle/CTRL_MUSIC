@@ -8,6 +8,10 @@ import android.util.LruCache
 import java.text.Normalizer
 import kotlin.math.ceil
 
+/**
+ * Moteur de rendu matriciel 5x7 à points circulaires anti-aliasés (titres avec accents
+ * français/diacritiques et barre de progression temps réel). Utilise un cache LRU de 24 bitmaps.
+ */
 object DotMatrixRenderer {
 
     private const val CHAR_COLS = 5
@@ -180,6 +184,7 @@ object DotMatrixRenderer {
         return result
     }
 
+    /** Rasterise [rawText] en bitmap dot-matrix en respectant [dotDensity], les accents et les points éteints. */
     @Synchronized
     fun renderTitleBitmap(
         context: Context,
@@ -308,6 +313,7 @@ object DotMatrixRenderer {
         return bitmap
     }
 
+    /** Dessine une barre de progression composée de points circulaires avec halo sur le point actif. */
     @Synchronized
     fun renderProgressBarBitmap(
         context: Context,

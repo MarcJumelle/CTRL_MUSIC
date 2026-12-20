@@ -78,6 +78,12 @@ class YtmWidgetReceiver : GlanceAppWidgetReceiver() {
     }
 }
 
+/**
+ * Widget Android Jetpack Glance (`SizeMode.Exact`) s'adaptant automatiquement au format :
+ * - Compact (< 195 dp) : mini lecteur, barre dot-matrix, contrôles et onglets de styles.
+ * - Étendu (≥ 195 dp) : lecteur double-bloc, titre matriciel, Radio similaire (`≈`) et 4 pochettes.
+ * Chaque interaction passe par une [ActionCallback] dédiée en bas de fichier.
+ */
 class YtmGlanceWidget : GlanceAppWidget() {
 
     companion object {

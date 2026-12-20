@@ -24,10 +24,16 @@ enum class YtmBackgroundStrategy {
     SEARCH
 }
 
+/**
+ * Orchestre le lancement de morceaux et la récupération des contrôleurs média actifs.
+ * Tente d'abord une lecture en arrière-plan via la MediaSession YouTube Music (`playFromUri`
+ * puis `playFromSearch`), puis ouvre l'application en dernier recours.
+ */
 object YtmPlaybackController {
     const val LOG_TAG = "YtmPlay"
     private const val YTM_PACKAGE = "com.google.android.apps.youtube.music"
 
+    /** Lance un morceau silencieusement si une session YT Music répond, sinon ouvre l'app cible. */
     fun playOrOpen(
         context: Context,
         title: String,
@@ -93,6 +99,7 @@ object YtmPlaybackController {
         }.getOrNull()
     }
 
+    /** Liste les stratégies de lecture silencieuse supportées par le [controller] selon ses flags d'actions. */
     fun getAvailableBackgroundStrategies(
         controller: MediaController,
         videoId: String?
@@ -151,6 +158,7 @@ object YtmPlaybackController {
         }
     }
 
+    /** Ouvre YouTube Music via lien direct vidéo, intention de recherche média, ou simple lancement d'app. */
     fun openYouTubeMusic(
         context: Context,
         title: String,

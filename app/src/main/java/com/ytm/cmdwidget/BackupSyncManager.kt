@@ -37,6 +37,11 @@ data class PlaybackPrefsSnapshot(
     val dislikedKeys: Set<String>
 )
 
+/**
+ * Gère la sauvegarde complète (config, thèmes, seeds, likes/dislikes, style actif, onboarding)
+ * et la synchronisation automatique vers un dossier miroir choisi via SAF (`ctrl_music_config.json`),
+ * sans compte externe ni dépendance supplémentaire.
+ */
 object BackupSyncManager {
     const val BACKUP_FILE_NAME = "ctrl_music_config.json"
     private const val PREFS_NAME = "ytm_cmd_backup_prefs"
@@ -103,6 +108,7 @@ object BackupSyncManager {
         }
     }
 
+    /** Exporte un JSON complet (version 2) incluant config widget, préférences d'écoute et état onboarding. */
     suspend fun exportFullBackupJson(context: Context): String = withContext(Dispatchers.IO) {
         val appCtx = context.applicationContext
         val baseJson = JSONObject(WidgetConfigStore.exportToJsonString(appCtx))
@@ -123,6 +129,7 @@ object BackupSyncManager {
         baseJson.toString(2)
     }
 
+    /** Restaure un JSON complet (rétrocompatible avec l'ancien format) et applique immédiatement les seeds. */
     suspend fun importFullBackupJson(
         context: Context,
         rawJson: String,

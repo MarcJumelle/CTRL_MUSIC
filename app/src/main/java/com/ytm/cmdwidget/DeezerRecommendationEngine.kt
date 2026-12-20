@@ -33,6 +33,13 @@ data class FeedbackTrackItem(
     val videoId: String? = null
 )
 
+/**
+ * Moteur de recommandations hybride combinant :
+ * - les artistes et titres similaires via l'API publique Deezer,
+ * - l'historique local pondéré par les likes/dislikes et les tags MusicBrainz (avec limitation de débit),
+ * - le mode Radio similaire (`≈`) autour de la piste en cours,
+ * - la résolution paresseuse d'identifiants vidéo YouTube Music (avec cache persistant).
+ */
 object DeezerRecommendationEngine {
     const val ID_PREFIX = "dzr_"
 

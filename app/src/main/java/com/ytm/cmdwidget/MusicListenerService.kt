@@ -20,6 +20,11 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
+/**
+ * Service NotificationListener Android écoutant en temps réel les MediaSessions actives
+ * (YouTube Music seul, tous lecteurs, ou sélection personnalisée selon [WidgetConfig]).
+ * Synchronise automatiquement l'état de lecture dans DataStore, le widget Glance et la tuile rapide.
+ */
 class MusicListenerService : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -160,6 +165,7 @@ class MusicListenerService : NotificationListenerService() {
             return stateScore * 10 + actionScore + metaScore + ytmTieBreak
         }
 
+        /** Retourne le contrôleur autorisé par [config] ayant le meilleur score (en lecture > pause > capacités). */
         fun pickBestController(
             controllers: List<MediaController>?,
             config: WidgetConfig
@@ -206,6 +212,7 @@ class MusicListenerService : NotificationListenerService() {
                 state == PlaybackState.STATE_BUFFERING ||
                 state == PlaybackState.STATE_CONNECTING
 
+        /** Bascule lecture/pause sur la session média active et retourne le nouvel état (`null` si aucune session). */
         fun togglePlayPause(context: Context): Boolean? {
             val controller = getActivePlayerController(context) ?: return null
             val playing = isActivelyPlaying(controller.playbackState?.state)

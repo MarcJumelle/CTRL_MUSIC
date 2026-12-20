@@ -52,6 +52,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+/** Persiste dans SharedPreferences si le guide de démarrage initial a déjà été terminé. */
 object OnboardingPrefs {
     private const val PREFS = "ytm_cmd_onboarding"
     private const val KEY_DONE = "done"

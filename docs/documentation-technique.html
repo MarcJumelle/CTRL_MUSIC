@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>CTRL_MUSIC — Documentation technique</title>
+  <meta name="description" content="Architecture, modules Kotlin, flux de données, sécurité, sauvegarde et CI Android pour CTRL_MUSIC." />
+  <style>
+    :root {
+      --bg: #0f1115;
+      --surface: #161920;
+      --surface-2: #1c2029;
+      --border: #282e3a;
+      --text: #e9edf3;
+      --muted: #98a2b3;
+      --accent: #38b05a;
+      --accent-text: #46c96b;
+      --code-bg: #0b0d11;
+      --kw: #7cc4ff;
+      --str: #8be09e;
+      --cmt: #6c7789;
+      --fn: #f7c774;
+      --font-sans: "Plus Jakarta Sans", "Segoe UI", system-ui, -apple-system, sans-serif;
+      --font-mono: "JetBrains Mono", "SFMono-Regular", ui-monospace, Menlo, Consolas, monospace;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--font-sans);
+      line-height: 1.6;
+      -webkit-font-smoothing: antialiased;
+    }
+    a { color: inherit; text-decoration: none; }
+    button:focus-visible, input:focus-visible, a:focus-visible {
+      outline: 2px solid var(--accent-text);
+      outline-offset: 2px;
+    }
+
+    /* Topbar (3 zones, single line) */
+    header.topbar {
+      position: sticky;
+      top: 0;
+      z-index: 40;
+      background: rgba(15, 17, 21, 0.92);
+      backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      width: min(1240px, 100% - 40px);
+      margin: 0 auto;
+      height: 64px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 32px;
+    }
+    .brand {
+      font-family: var(--font-mono);
+      font-weight: 700;
+      font-size: 0.96rem;
+      letter-spacing: 0.06em;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .nav-links {
+      display: flex;
+      align-items: center;
+      gap: 24px;
+      font-size: 0.88rem;
+      color: var(--muted);
+    }
+    .nav-links a {
+      white-space: nowrap;
+      flex-shrink: 0;
+      padding: 4px 0;
+      border-bottom: 1px solid transparent;
+    }
+    .nav-links a:hover { color: var(--text); border-color: var(--accent-text); }
+    .cta-top {
+      background: var(--surface-2);
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 8px 14px;
+      border-radius: 9px;
+      font-size: 0.82rem;
+      font-weight: 600;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+    .cta-top:hover { border-color: var(--accent-text); }
+
+    /* Layout */
+    .layout {
+      width: min(1240px, 100% - 40px);
+      margin: 0 auto;
+      display: grid;
+      grid-template-columns: 230px 1fr;
+      gap: 40px;
+      padding: 36px 0 64px;
+    }
+    aside.toc {
+      position: sticky;
+      top: 88px;
+      align-self: start;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.86rem;
+      color: var(--muted);
+      padding-right: 12px;
+    }
+    aside.toc strong {
+      color: var(--text);
+      font-size: 0.78rem;
+      margin-bottom: 6px;
+      display: block;
+    }
+    aside.toc a {
+      padding: 5px 8px;
+      border-radius: 7px;
+      transition: background 0.15s ease, color 0.15s ease;
+    }
+    aside.toc a:hover { background: var(--surface); color: var(--text); }
+
+    main { min-width: 0; }
+    .doc-hero {
+      padding-bottom: 28px;
+      border-bottom: 1px solid var(--border);
+      margin-bottom: 36px;
+    }
+    .meta-line {
+      font-family: var(--font-mono);
+      font-size: 0.78rem;
+      color: var(--muted);
+      margin-bottom: 12px;
+    }
+    h1 {
+      margin: 0 0 12px;
+      font-size: clamp(1.9rem, 3.2vw, 2.6rem);
+      letter-spacing: -0.02em;
+      line-height: 1.15;
+    }
+    .lead {
+      margin: 0;
+      color: var(--muted);
+      max-width: 68ch;
+      font-size: 1rem;
+    }
+
+    section {
+      margin-bottom: 48px;
+      scroll-margin-top: 84px;
+    }
+    h2 {
+      margin: 0 0 14px;
+      font-size: 1.4rem;
+      letter-spacing: -0.015em;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border);
+    }
+    h3 {
+      margin: 22px 0 8px;
+      font-size: 1.05rem;
+    }
+    p { margin: 0 0 14px; color: #cbd2dd; max-width: 72ch; }
+    ul { margin: 0 0 16px; padding-left: 20px; color: #cbd2dd; max-width: 72ch; }
+    li { margin-bottom: 6px; }
+    code.inline {
+      font-family: var(--font-mono);
+      font-size: 0.84em;
+      background: var(--surface-2);
+      color: #dbe4f0;
+      padding: 2px 6px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+    }
+
+    /* Stack specs strip */
+    .spec-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 12px;
+      margin: 20px 0 0;
+    }
+    .spec-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 16px;
+    }
+    .spec-card span {
+      display: block;
+      font-size: 0.76rem;
+      color: var(--muted);
+    }
+    .spec-card strong {
+      font-family: var(--font-mono);
+      font-size: 0.94rem;
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Architecture SVG */
+    .diagram-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 20px;
+      overflow-x: auto;
+    }
+    .diagram-box svg { width: 100%; min-width: 680px; height: auto; display: block; }
+
+    /* Filter input */
+    .filter-bar {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+    }
+    .filter-input {
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 9px;
+      padding: 9px 14px;
+      font-size: 0.88rem;
+      min-width: 260px;
+      flex: 1;
+      max-width: 380px;
+    }
+    .filter-count {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      color: var(--muted);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Module Table */
+    .table-wrap {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      overflow-x: auto;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 0.87rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 11px 14px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 0.78rem;
+      background: var(--surface-2);
+    }
+    tr:last-child td { border-bottom: 0; }
+    td.file {
+      font-family: var(--font-mono);
+      font-size: 0.8rem;
+      color: var(--accent-text);
+      white-space: nowrap;
+    }
+    td.layer {
+      font-family: var(--font-mono);
+      font-size: 0.76rem;
+      color: var(--muted);
+      white-space: nowrap;
+    }
+
+    /* Code blocks */
+    pre {
+      margin: 12px 0 20px;
+      background: var(--code-bg);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 16px 18px;
+      overflow-x: auto;
+      font-family: var(--font-mono);
+      font-size: 0.82rem;
+      line-height: 1.55;
+      color: #d7e0ea;
+    }
+    .kw { color: var(--kw); }
+    .str { color: var(--str); }
+    .cmt { color: var(--cmt); font-style: italic; }
+    .fn { color: var(--fn); }
+
+    .note-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px 18px;
+      font-size: 0.9rem;
+      color: #cbd2dd;
+      margin: 16px 0;
+    }
+    .note-box strong { color: var(--accent-text); }
+
+    footer {
+      border-top: 1px solid var(--border);
+      padding-top: 24px;
+      margin-top: 40px;
+      color: var(--muted);
+      font-size: 0.84rem;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 12px;
+    }
+    footer a:hover { color: var(--text); text-decoration: underline; }
+
+    @media (max-width: 960px) {
+      .layout { grid-template-columns: 1fr; }
+      aside.toc { display: none; }
+      .spec-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    @media (max-width: 680px) {
+      .nav-links { display: none; }
+      .spec-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <a href="#top" class="brand">CTRL_MUSIC / DOCS</a>
+      <nav class="nav-links" aria-label="Sections">
+        <a href="#architecture">Architecture</a>
+        <a href="#modules">Modules</a>
+        <a href="#fonctions">Fonctions clés</a>
+        <a href="#persistance">Persistance</a>
+        <a href="#ci">CI &amp; Signature</a>
+      </nav>
+      <a href="DOCUMENTATION_TECHNIQUE.md" class="cta-top">Ouvrir .md</a>
+    </div>
+  </header>
+
+  <div class="layout" id="top">
+    <aside class="toc" aria-label="Sommaire">
+      <strong>Sommaire</strong>
+      <a href="#apercu">1. Stack &amp; périmètre</a>
+      <a href="#architecture">2. Architecture globale</a>
+      <a href="#modules">3. Carte des 16 modules</a>
+      <a href="#fonctions">4. Fonctions majeures</a>
+      <a href="#persistance">5. Données &amp; sauvegarde</a>
+      <a href="#securite">6. Sécurité &amp; tests</a>
+      <a href="#ci">7. CI GitHub &amp; signature</a>
+    </aside>
+
+    <main>
+      <div class="doc-hero" id="apercu">
+        <div class="meta-line">com.ytm.cmdwidget · Kotlin · Jetpack Glance &amp; Compose · minSdk 26 / targetSdk 34</div>
+        <h1>Documentation technique CTRL_MUSIC</h1>
+        <p class="lead">
+          Guide concis pour développeur mobile Android : organisation du projet, flux de données
+          entre le service système, DataStore, WorkManager et le widget Glance, extraits de code
+          commentés, règles de sécurité et pipeline CI.
+        </p>
+
+        <div class="spec-grid">
+          <div class="spec-card"><span>SDK Android</span><strong>API 26 → 34</strong></div>
+          <div class="spec-card"><span>Langage / UI</span><strong>Kotlin · Compose</strong></div>
+          <div class="spec-card"><span>Widget</span><strong>Glance 1.1.0</strong></div>
+          <div class="spec-card"><span>Build / CI</span><strong>Gradle 8.7 · JDK 17</strong></div>
+        </div>
+      </div>
+
+      <!-- 2. Architecture -->
+      <section id="architecture">
+        <h2>2. Architecture globale</h2>
+        <p>
+          L'application repose sur une architecture réactive locale à source de vérité unique
+          (<code class="inline">MusicRepository</code> + Jetpack DataStore). Aucun serveur backend
+          propriétaire n'est requis : toutes les recommandations et pochettes proviennent directement
+          d'API publiques (Deezer, iTunes, MusicBrainz) via HTTPS filtré.
+        </p>
+
+        <div class="diagram-box">
+          <svg viewBox="0 0 860 320" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Diagramme d'architecture CTRL_MUSIC">
+            <defs>
+              <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+                <path d="M 0 1 L 10 5 L 0 9 z" fill="#46c96b"/>
+              </marker>
+            </defs>
+            <!-- Layer boxes -->
+            <rect x="20" y="24" width="210" height="72" rx="12" fill="#1c2029" stroke="#38b05a" stroke-width="1.3"/>
+            <text x="125" y="54" fill="#e9edf3" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">MusicListenerService</text>
+            <text x="125" y="74" fill="#98a2b3" font-family="sans-serif" font-size="11" text-anchor="middle">MediaSessions (multi-lecteurs)</text>
+
+            <rect x="20" y="124" width="210" height="72" rx="12" fill="#1c2029" stroke="#2f3746"/>
+            <text x="125" y="154" fill="#e9edf3" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">SuggestionsWorker</text>
+            <text x="125" y="174" fill="#98a2b3" font-family="sans-serif" font-size="11" text-anchor="middle">WorkManager (1-shot, Radio, 6h)</text>
+
+            <rect x="20" y="224" width="210" height="72" rx="12" fill="#1c2029" stroke="#2f3746"/>
+            <text x="125" y="254" fill="#e9edf3" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">MainActivity (Compose)</text>
+            <text x="125" y="274" fill="#98a2b3" font-family="sans-serif" font-size="11" text-anchor="middle">GENRES · SEEDS · THÈMES · SYST.</text>
+
+            <!-- Center core -->
+            <rect x="315" y="42" width="230" height="104" rx="14" fill="#13211a" stroke="#46c96b" stroke-width="1.5"/>
+            <text x="430" y="76" fill="#46c96b" font-family="monospace" font-size="13" font-weight="700" text-anchor="middle">MusicRepository</text>
+            <text x="430" y="98" fill="#d7e0ea" font-family="sans-serif" font-size="11" text-anchor="middle">DataStore · Mutex · LRU covers</text>
+            <text x="430" y="118" fill="#98a2b3" font-family="monospace" font-size="10" text-anchor="middle">Flow&lt;WidgetUiState&gt;</text>
+
+            <rect x="315" y="174" width="230" height="58" rx="12" fill="#1c2029" stroke="#2f3746"/>
+            <text x="430" y="199" fill="#e9edf3" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">WidgetConfigStore</text>
+            <text x="430" y="217" fill="#98a2b3" font-family="sans-serif" font-size="11" text-anchor="middle">widget_config.json · StateFlow</text>
+
+            <rect x="315" y="248" width="230" height="48" rx="12" fill="#1c2029" stroke="#2f3746"/>
+            <text x="430" y="270" fill="#e9edf3" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">BackupSyncManager</text>
+            <text x="430" y="286" fill="#98a2b3" font-family="sans-serif" font-size="10" text-anchor="middle">SAF miroir + Auto Backup XML</text>
+
+            <!-- Right outputs & engines -->
+            <rect x="630" y="24" width="210" height="82" rx="12" fill="#1c2029" stroke="#38b05a" stroke-width="1.3"/>
+            <text x="735" y="54" fill="#e9edf3" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">YtmGlanceWidget</text>
+            <text x="735" y="72" fill="#98a2b3" font-family="sans-serif" font-size="11" text-anchor="middle">Compact &lt; 195dp / Étendu ≥ 195dp</text>
+            <text x="735" y="90" fill="#98a2b3" font-family="monospace" font-size="10" text-anchor="middle">+ DotMatrixRenderer</text>
+
+            <rect x="630" y="124" width="210" height="62" rx="12" fill="#1c2029" stroke="#2f3746"/>
+            <text x="735" y="151" fill="#e9edf3" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">CtrlMusicTileService</text>
+            <text x="735" y="170" fill="#98a2b3" font-family="sans-serif" font-size="11" text-anchor="middle">Tuile Quick Settings Android</text>
+
+            <rect x="630" y="206" width="210" height="90" rx="12" fill="#1c2029" stroke="#2f3746"/>
+            <text x="735" y="234" fill="#e9edf3" font-family="monospace" font-size="12" font-weight="700" text-anchor="middle">DeezerRecEngine</text>
+            <text x="735" y="253" fill="#98a2b3" font-family="sans-serif" font-size="11" text-anchor="middle">API Deezer · MusicBrainz · YT</text>
+            <text x="735" y="273" fill="#98a2b3" font-family="monospace" font-size="10" text-anchor="middle">via SecurityUtils (HTTPS)</text>
+
+            <!-- Connectors -->
+            <line x1="230" y1="60" x2="313" y2="82" stroke="#46c96b" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="230" y1="160" x2="313" y2="112" stroke="#46c96b" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="230" y1="252" x2="313" y2="205" stroke="#46c96b" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="430" y1="232" x2="430" y2="246" stroke="#46c96b" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="545" y1="78" x2="628" y2="66" stroke="#46c96b" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="545" y1="106" x2="628" y2="152" stroke="#46c96b" stroke-width="1.5" marker-end="url(#arrow)"/>
+            <line x1="545" y1="126" x2="628" y2="235" stroke="#46c96b" stroke-width="1.5" marker-end="url(#arrow)"/>
+          </svg>
+        </div>
+      </section>
+
+      <!-- 3. Modules -->
+      <section id="modules">
+        <h2>3. Carte des 16 modules Kotlin</h2>
+        <div class="filter-bar">
+          <input type="search" id="mod-filter" class="filter-input" placeholder="Filtrer par nom de fichier, couche ou rôle…" aria-label="Filtrer les modules" />
+          <span class="filter-count" id="mod-count">16 modules</span>
+        </div>
+
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Fichier</th>
+                <th>Couche</th>
+                <th>Responsabilité &amp; symboles clés</th>
+              </tr>
+            </thead>
+            <tbody id="mod-tbody">
+              <tr><td class="file">TrackModels.kt</td><td class="layer">Domaine</td><td>Modèles <code class="inline">TrackSuggestion</code>, constantes, playlists de secours et helpers purs (<code class="inline">normalizeTrackKey</code>, <code class="inline">selectSuggestions</code>, <code class="inline">computeLivePositionMs</code>).</td></tr>
+              <tr><td class="file">WidgetConfigStore.kt</td><td class="layer">Config</td><td>Persistance JSON (<code class="inline">widget_config.json</code>), enums <code class="inline">ThemePreset</code> / <code class="inline">DotDensity</code> / <code class="inline">PlayerSourceMode</code>, tags Deezer, export compact QR.</td></tr>
+              <tr><td class="file">BackupSyncManager.kt</td><td class="layer">Persistance</td><td>Export/import JSON v2 (config + likes/dislikes + style actif + onboarding) et miroir auto SAF (<code class="inline">ctrl_music_config.json</code>).</td></tr>
+              <tr><td class="file">MusicRepository.kt</td><td class="layer">Données</td><td>Source de vérité DataStore (<code class="inline">ytm_cmd_prefs</code>), <code class="inline">Mutex</code> anti-course, cache LRU + disque des pochettes, gestion likes/dislikes et Radio.</td></tr>
+              <tr><td class="file">DeezerRecommendationEngine.kt</td><td class="layer">Moteur</td><td>Scoring hybride (Deezer + historique + MusicBrainz throttlé), <code class="inline">buildPoolForStyle</code>, <code class="inline">buildSimilarPool</code> et résolution YT Music paresseuse.</td></tr>
+              <tr><td class="file">SecurityUtils.kt</td><td class="layer">Sécurité</td><td>Validation ID YouTube (11 chars), anti-path-traversal (<code class="inline">safeCacheFile</code>), connexions HTTPS anti-SSRF et lecture bornée.</td></tr>
+              <tr><td class="file">MusicListenerService.kt</td><td class="layer">Système</td><td><code class="inline">NotificationListenerService</code> écoutant les <code class="inline">MediaSession</code> autorisées ; sélection par score (<code class="inline">pickBestController</code>).</td></tr>
+              <tr><td class="file">YtmPlaybackController.kt</td><td class="layer">Système</td><td>Envoi de lecture silencieuse (<code class="inline">playFromUri</code> / <code class="inline">playFromSearch</code>) vers YouTube Music avec repli ouverture d'app.</td></tr>
+              <tr><td class="file">SuggestionsWorker.kt</td><td class="layer">Background</td><td><code class="inline">CoroutineWorker</code> : rafraîchissement à la demande, Radio similaire (<code class="inline">enqueueSimilarRadio</code>) et tâche périodique 6 h.</td></tr>
+              <tr><td class="file">CtrlMusicTileService.kt</td><td class="layer">Système</td><td>Tuile Quick Settings Android affichant le titre actif et basculant lecture/pause (compatible API 34+).</td></tr>
+              <tr><td class="file">DotMatrixRenderer.kt</td><td class="layer">Rendu</td><td>Police matricielle 5×7 avec diacritiques français et barre de progression à points avec halo (cache LRU 24 bitmaps).</td></tr>
+              <tr><td class="file">NothingDotRenderer.kt</td><td class="layer">Rendu</td><td>Rasteriseur monospace secondaire en grille de points régulière (cache LRU 8 bitmaps).</td></tr>
+              <tr><td class="file">QrCodeHelper.kt</td><td class="layer">Utilitaire</td><td>Génération locale hors-ligne de QR code via ZXing (plafond 2600 octets UTF-8).</td></tr>
+              <tr><td class="file">YtmGlanceWidget.kt</td><td class="layer">UI Widget</td><td>Widget Glance <code class="inline">SizeMode.Exact</code> (Compact &lt; 195 dp / Étendu ≥ 195 dp) + 11 <code class="inline">ActionCallback</code>s.</td></tr>
+              <tr><td class="file">OnboardingFlow.kt</td><td class="layer">UI App</td><td>Parcours initial 4 étapes (Packs, Seeds, Permissions/Batterie, Épinglage) + restauration JSON directe.</td></tr>
+              <tr><td class="file">MainActivity.kt</td><td class="layer">UI App</td><td>Application Compose 4 onglets (<code class="inline">GENRES</code>, <code class="inline">SEEDS</code>, <code class="inline">THÈMES</code>, <code class="inline">SYST.</code>) et launchers SAF export/import.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- 4. Fonctions majeures commentées -->
+      <section id="fonctions">
+        <h2>4. Fonctions majeures (extraits commentés)</h2>
+
+        <h3>4.1 Sélection du lecteur média actif (<code class="inline">MusicListenerService.kt</code>)</h3>
+        <p>
+          En mode multi-lecteurs, plusieurs apps peuvent exposer une <code class="inline">MediaSession</code>
+          simultanément. <code class="inline">pickBestController</code> filtre selon la config utilisateur
+          puis choisit le contrôleur avec le meilleur score (lecture active &gt; pause &gt; capacités).
+        </p>
+<pre><code><span class="cmt">/** Retourne le contrôleur autorisé par [config] ayant le meilleur score. */</span>
+<span class="kw">fun</span> <span class="fn">pickBestController</span>(
+    controllers: List&lt;MediaController&gt;?,
+    config: WidgetConfig
+): MediaController? {
+    <span class="kw">if</span> (controllers.isNullOrEmpty()) <span class="kw">return null</span>
+    <span class="kw">return</span> controllers
+        .filter { config.isPackageAllowed(it.packageName) }
+        .maxByOrNull { scoreController(it) }
+}</code></pre>
+
+        <h3>4.2 Lancement silencieux puis repli (<code class="inline">YtmPlaybackController.kt</code>)</h3>
+        <p>
+          Cliquer une pochette tente d'abord de démarrer le morceau en arrière-plan via la session
+          YouTube Music existante (<code class="inline">URI</code> puis <code class="inline">SEARCH</code>).
+          En l'absence de session active, l'application YouTube Music est ouverte directement.
+        </p>
+<pre><code><span class="cmt">// 1. Lecture silencieuse si YT Music expose une session active</span>
+<span class="kw">val</span> activeController = findActiveYtmController(context, listenerServiceClass)
+<span class="kw">if</span> (activeController != <span class="kw">null</span>) {
+    <span class="kw">for</span> (strategy <span class="kw">in</span> getAvailableBackgroundStrategies(activeController, videoId)) {
+        <span class="kw">if</span> (dispatchBackgroundPlay(activeController, strategy, cleanTitle, cleanArtist, videoId)) {
+            <span class="kw">return</span> YtmPlayResult.SENT_BACKGROUND
+        }
+    }
+}
+<span class="cmt">// 2. Repli : ouverture explicite par lien vidéo ou recherche</span>
+<span class="kw">return if</span> (openYouTubeMusic(context, cleanTitle, cleanArtist, videoId))
+    YtmPlayResult.OPENED_APP <span class="kw">else</span> YtmPlayResult.FAILED</code></pre>
+
+        <h3>4.3 Barre de progression &amp; rendu dot-matrix (<code class="inline">DotMatrixRenderer.kt</code> + <code class="inline">TrackModels.kt</code>)</h3>
+        <p>
+          La position n'est pas interrogée en boucle : <code class="inline">computeLivePositionMs</code>
+          interpole la position depuis le dernier horodatage reçu de la session, puis
+          <code class="inline">renderProgressBarBitmap</code> dessine les points et met le bitmap en cache LRU.
+        </p>
+<pre><code><span class="cmt">/** Interpole la position courante depuis le dernier horodatage MediaSession. */</span>
+<span class="kw">fun</span> <span class="fn">computeLivePositionMs</span>(
+    positionMs: Long,
+    durationMs: Long,
+    updatedAtMs: Long,
+    isPlaying: Boolean,
+    nowMs: Long = System.currentTimeMillis()
+): Long {
+    <span class="kw">if</span> (durationMs &lt;= 0L) <span class="kw">return</span> 0L
+    <span class="kw">val</span> safeBase = positionMs.coerceIn(0L, durationMs)
+    <span class="kw">if</span> (!isPlaying || updatedAtMs &lt;= 0L) <span class="kw">return</span> safeBase
+    <span class="kw">val</span> elapsed = (nowMs - updatedAtMs).coerceAtLeast(0L)
+    <span class="kw">return</span> (safeBase + elapsed).coerceIn(0L, durationMs)
+}</code></pre>
+
+        <h3>4.4 Planification réseau en arrière-plan (<code class="inline">SuggestionsWorker.kt</code>)</h3>
+        <p>
+          La tâche périodique s'exécute toutes les 6 h sur tout réseau connecté
+          (<code class="inline">NetworkType.CONNECTED</code>, données mobiles incluses) dès que la
+          batterie n'est pas faible.
+        </p>
+<pre><code><span class="kw">val</span> constraints = Constraints.Builder()
+    .setRequiredNetworkType(NetworkType.CONNECTED)
+    .setRequiresBatteryNotLow(<span class="kw">true</span>)
+    .build()
+
+<span class="kw">val</span> periodicRequest = PeriodicWorkRequestBuilder&lt;SuggestionsWorker&gt;(6, TimeUnit.HOURS)
+    .setConstraints(constraints)
+    .setInputData(workDataOf(KEY_FORCE_NETWORK <span class="kw">to true</span>))
+    .build()</code></pre>
+
+        <h3>4.5 Sauvegarde complète &amp; miroir SAF (<code class="inline">BackupSyncManager.kt</code>)</h3>
+        <p>
+          Chaque appel à <code class="inline">WidgetConfigStore.save(...)</code> déclenche un
+          <code class="inline">BackupSyncManager.scheduleAutoSync(appCtx)</code> asynchrone qui
+          écrit <code class="inline">ctrl_music_config.json</code> dans le dossier choisi par l'utilisateur.
+        </p>
+<pre><code><span class="cmt">/** Exporte un JSON v2 complet (config + likes/dislikes + style actif + onboarding). */</span>
+<span class="kw">suspend fun</span> <span class="fn">exportFullBackupJson</span>(context: Context): String = withContext(Dispatchers.IO) {
+    <span class="kw">val</span> baseJson = JSONObject(WidgetConfigStore.exportToJsonString(appCtx))
+    <span class="kw">val</span> playbackPrefs = runCatching { MusicRepository.exportPlaybackPrefsSnapshot(appCtx) }.getOrNull()
+    baseJson.put(<span class="str">"backupVersion"</span>, 2)
+    baseJson.put(<span class="str">"onboardingDone"</span>, OnboardingPrefs.isDone(appCtx))
+    <span class="cmt">// + activeStyle, likedKeys, dislikedKeys</span>
+    baseJson.toString(2)
+}</code></pre>
+      </section>
+
+      <!-- 5. Persistance & sauvegarde -->
+      <section id="persistance">
+        <h2>5. Données &amp; stratégie de sauvegarde</h2>
+        <ul>
+          <li><strong>Config widget</strong> : <code class="inline">files/widget_config.json</code> (styles, seeds, thème, densité dot-matrix, mode multi-lecteurs).</li>
+          <li><strong>État lecture &amp; likes/dislikes</strong> : <code class="inline">files/datastore/ytm_cmd_prefs.preferences_pb</code>.</li>
+          <li><strong>Historique d'écoute</strong> : <code class="inline">files/listening_history.json</code>.</li>
+          <li><strong>Métadonnées</strong> : <code class="inline">shared_prefs/ytm_cmd_onboarding.xml</code> et <code class="inline">shared_prefs/ytm_cmd_seed_meta.xml</code>.</li>
+          <li><strong>Auto Backup Android</strong> : <code class="inline">android:allowBackup="true"</code> avec règles ciblées dans <code class="inline">res/xml/backup_rules.xml</code> (API 26–30) et <code class="inline">res/xml/data_extraction_rules.xml</code> (API 31+).</li>
+          <li><strong>Miroir SAF persistant</strong> : contourne la perte de données lors d'une réinstallation avec une nouvelle clé de signature (dossier local, Google Drive, Nextcloud, Syncthing).</li>
+        </ul>
+      </section>
+
+      <!-- 6. Sécurité & tests -->
+      <section id="securite">
+        <h2>6. Sécurité &amp; tests unitaires</h2>
+        <ul>
+          <li><strong>Validation stricte d'IDs YouTube</strong> : regex <code class="inline">^[A-Za-z0-9_-]{11}$</code> avant tout appel ou intent externe.</li>
+          <li><strong>Anti-SSRF &amp; redirections HTTPS</strong> : <code class="inline">SecurityUtils.openSafeHttpsConnection</code> interdit les schémas HTTP, hôtes locaux, IP privées/link-local et limite à 3 redirections.</li>
+          <li><strong>Anti-path-traversal &amp; anti-OOM</strong> : <code class="inline">safeCacheFile</code> vérifie <code class="inline">canonicalPath</code> ; <code class="inline">readBytesWithLimit</code> borne les imports JSON (2 Mo) et téléchargements d'images (1 Mo).</li>
+          <li><strong>Tests JVM</strong> : <code class="inline">TrackUtilsTest.kt</code> (nettoyage, déduplication, sélection, interpolation) et <code class="inline">SecurityUtilsTest.kt</code> (validation d'IDs, URLs, path traversal).</li>
+        </ul>
+      </section>
+
+      <!-- 7. CI GitHub & signature -->
+      <section id="ci">
+        <h2>7. CI GitHub &amp; signature fixe</h2>
+        <p>
+          Le workflow <code class="inline">.github/workflows/build.yml</code> lance
+          <code class="inline">gradle testDebugUnitTest lintDebug assembleDebug --no-daemon --stacktrace</code>
+          sur JDK 17 / Gradle 8.7 à chaque push ou PR sur <code class="inline">main</code>, et publie
+          l'artefact <code class="inline">CTRL_MUSIC-apk</code> (14 jours).
+        </p>
+        <div class="note-box">
+          <strong>Signature fixe optionnelle :</strong> renseignez les secrets GitHub
+          <code class="inline">ANDROID_KEYSTORE_BASE64</code>, <code class="inline">ANDROID_KEYSTORE_PASSWORD</code>,
+          <code class="inline">ANDROID_KEY_ALIAS</code> (et <code class="inline">ANDROID_KEY_PASSWORD</code> si différent).
+          Le keystore est décodé uniquement dans <code class="inline">$RUNNER_TEMP</code> et supprimé dans une
+          étape <code class="inline">if: always()</code>. Sans ces secrets, Gradle se replie proprement
+          sur la signature debug par défaut.
+        </div>
+      </section>
+
+      <footer>
+        <span>CTRL_MUSIC — Documentation technique</span>
+        <div>
+          <a href="guide-utilisateur.html">Guide utilisateur (HTML)</a>
+          <span aria-hidden="true"> · </span>
+          <a href="DOCUMENTATION_TECHNIQUE.md">Version Markdown</a>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    const input = document.getElementById("mod-filter");
+    const rows = Array.from(document.querySelectorAll("#mod-tbody tr"));
+    const count = document.getElementById("mod-count");
+    input.addEventListener("input", () => {
+      const q = input.value.trim().toLowerCase();
+      let visible = 0;
+      rows.forEach(tr => {
+        const match = !q || tr.textContent.toLowerCase().includes(q);
+        tr.style.display = match ? "" : "none";
+        if (match) visible++;
+      });
+      count.textContent = visible + (visible > 1 ? " modules" : " module");
+    });
+  </script>
+</body>
+</html>

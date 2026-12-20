@@ -9,17 +9,20 @@ import java.net.URI
 import java.net.URL
 import java.util.Locale
 
+/** Utilitaires de sécurité : validation d'IDs YouTube, chemins de cache bornés et connexions HTTPS anti-SSRF. */
 object SecurityUtils {
     private const val MAX_REDIRECTS = 3
     private val YT_VIDEO_ID_REGEX = Regex("^[A-Za-z0-9_-]{11}$")
     private val SAFE_CACHE_KEY_REGEX = Regex("[^A-Za-z0-9_-]")
     private val BLOCKED_HOSTS = setOf("localhost", "metadata.google.internal")
 
+    /** Vérifie qu'un identifiant vidéo YouTube respecte exactement le format standard (11 caractères URL-safe). */
     fun isValidYoutubeVideoId(videoId: String?): Boolean {
         if (videoId.isNullOrBlank()) return false
         return YT_VIDEO_ID_REGEX.matches(videoId.trim())
     }
 
+    /** Construit un chemin de fichier de cache garanti à l'intérieur de [baseDir] (protection contre le path traversal). */
     fun safeCacheFile(baseDir: File, prefix: String, rawId: String, suffix: String): File {
         val sanitized = rawId.replace(SAFE_CACHE_KEY_REGEX, "_").take(80).ifBlank { "unknown" }
         val candidate = File(baseDir, "$prefix$sanitized$suffix")
@@ -31,6 +34,7 @@ object SecurityUtils {
         return candidate
     }
 
+    /** Valide la syntaxe d'une URL HTTPS publique (sans identifiants intégrés, hôtes locaux ou IP privées). */
     fun isSafeHttpsUrlSyntax(urlString: String?): Boolean {
         if (urlString.isNullOrBlank()) return false
         val uri = try {
@@ -142,6 +146,7 @@ object SecurityUtils {
         return null
     }
 
+    /** Lit un flux jusqu'à [maxBytes] octets ; retourne null si la taille dépasse le plafond (anti-OOM). */
     fun readBytesWithLimit(input: InputStream, maxBytes: Int): ByteArray? {
         val buffer = ByteArray(8192)
         val out = ByteArrayOutputStream()

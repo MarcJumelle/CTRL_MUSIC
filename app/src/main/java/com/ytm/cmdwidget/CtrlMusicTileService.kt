@@ -16,6 +16,11 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
+/**
+ * Tuile Quick Settings Android affichant le titre courant et permettant de basculer
+ * lecture/pause depuis le panneau déroulant. Si aucun lecteur actif n'est détecté,
+ * un appui ouvre YouTube Music (ou CTRL_MUSIC en repli).
+ */
 class CtrlMusicTileService : TileService() {
 
     private var tileScope: CoroutineScope? = null
