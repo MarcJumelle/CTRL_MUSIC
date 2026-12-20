@@ -43,10 +43,14 @@ object TrackConstants {
 
     val DEFAULT_STYLE: String = STYLES.first().id
 
-    fun playlistIdFor(style: String): String {
+    /** Retourne la playlist RSS associée si le style est connu, ou null (évite le repli forcé vers Metal). */
+    fun optionalPlaylistIdFor(style: String): String? {
         val key = style.trim().lowercase(Locale.ROOT)
-        return PLAYLIST_IDS[key] ?: PLAYLIST_IDS.getValue("metal")
+        return PLAYLIST_IDS[key]
     }
+
+    fun playlistIdFor(style: String): String =
+        optionalPlaylistIdFor(style) ?: PLAYLIST_IDS.getValue("metal")
 
     fun fallbackTracksFor(style: String): List<TrackSuggestion> =
         when (style.trim().lowercase(Locale.ROOT)) {

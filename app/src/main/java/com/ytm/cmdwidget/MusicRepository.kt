@@ -167,7 +167,7 @@ object MusicRepository {
 
     private fun stylePoolCacheFile(context: Context, style: String): File {
         val safeName = style.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "_")
-        return File(context.cacheDir, "pool_$safeName.json")
+        return File(context.cacheDir, "pool_v2_$safeName.json")
     }
 
     private fun styleLastSlotsFile(context: Context, style: String): File {
@@ -971,8 +971,12 @@ object MusicRepository {
             val fetched = if (fetchedDeezer.isNotEmpty()) {
                 fetchedDeezer
             } else {
-                val playlistId = TrackConstants.playlistIdFor(style)
-                val xml = httpGetString("https://www.youtube.com/feeds/videos.xml?playlist_id=$playlistId")
+                val playlistId = TrackConstants.optionalPlaylistIdFor(style)
+                val xml = if (playlistId != null) {
+                    httpGetString("https://www.youtube.com/feeds/videos.xml?playlist_id=$playlistId")
+                } else {
+                    null
+                }
                 if (!xml.isNullOrBlank()) parseRssXml(xml, style) else emptyList()
             }
 

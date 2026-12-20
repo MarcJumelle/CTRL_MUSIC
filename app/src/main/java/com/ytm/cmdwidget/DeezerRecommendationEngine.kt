@@ -64,8 +64,10 @@ object DeezerRecommendationEngine {
     private const val MAX_HTTP_BYTES = 2_500_000
 
     private const val MAX_HISTORY_ENTRIES = 250
-    private const val MAX_POOL_SIZE = 80
+    private const val MAX_POOL_SIZE = 50
     private const val MAX_TRACKS_PER_ARTIST_IN_POOL = 2
+    private const val MIN_SEED_POOL_BEFORE_PLAYLIST_FALLBACK = 18
+    private const val MIN_STRONG_POOL_TO_DROP_RADIO_OUTLIERS = 16
     private const val MAX_TAG_AGE_MS = 30L * 24L * 60L * 60L * 1000L
     private const val MIN_PLAY_MS = 25_000L
     private const val QUICK_SKIP_MS = 12_000L
@@ -107,6 +109,16 @@ object DeezerRecommendationEngine {
     private data class Candidate(
         val track: TrackSuggestion,
         val score: Double
+    )
+
+    private class CandidateSignal(
+        val track: TrackSuggestion,
+        val artistKey: String,
+        val relatedSeedIds: MutableSet<Long> = HashSet(),
+        val radioSeedIds: MutableSet<Long> = HashSet(),
+        var playlistHits: Int = 0,
+        var fromExactGenre: Boolean = false,
+        var isSeedArtist: Boolean = false
     )
 
     private data class InnerTubeConfig(
@@ -862,7 +874,7 @@ object DeezerRecommendationEngine {
         }
     }
 
-   suspend fun buildPoolForStyle(
+    suspend fun buildPoolForStyle(
         context: Context,
         style: String,
         isCancelled: () -> Boolean
@@ -880,55 +892,31 @@ object DeezerRecommendationEngine {
             .map { it.key }
             .toSet()
 
-        val candidatesById = LinkedHashMap<String, Candidate>()
+        val signalsById = LinkedHashMap<String, CandidateSignal>()
+        val artistRelatedSeeds = HashMap<String, MutableSet<Long>>()
+        val artistRadioSeeds = HashMap<String, MutableSet<Long>>()
         val seedKeys = HashSet<String>()
         val seedArtists = HashSet<String>()
 
-        fun addCandidate(titleRaw: String, artistRaw: String, score: Double) {
+        fun getOrCreateSignal(titleRaw: String, artistRaw: String): CandidateSignal? {
             val t = cleanTitle(titleRaw)
             val a = cleanArtist(artistRaw)
-            if (t.isBlank() || a.isBlank()) return
+            if (t.isBlank() || a.isBlank() || isKnownGenericArtist(a)) return null
             val normKey = historyKey(t, a)
-            if (normKey in dislikedTrackKeys || normKey in seedKeys) return
+            if (normKey in dislikedTrackKeys || normKey in seedKeys) return null
+            val aKey = normalizeSimple(a)
+            if (aKey.isBlank()) return null
             val id = syntheticTrackId(t, a)
-            val existing = candidatesById[id]
-            if (existing == null || score > existing.score) {
-                candidatesById[id] = Candidate(
+            return signalsById.getOrPut(id) {
+                CandidateSignal(
                     track = TrackSuggestion(videoId = id, title = t, artist = a, style = style),
-                    score = score
+                    artistKey = aKey,
+                    isSeedArtist = aKey in seedArtists
                 )
             }
         }
 
-        // 1. Initialisation directe à partir du tag / genre Deezer
-        val genreId = resolveDeezerGenreId(wantedStyleId, apiQuery)
-        if (genreId > 0L) {
-            val artists = fetchDeezerGenreArtists(genreId).shuffled().take(8)
-            for (artistId in artists) {
-                if (isCancelled()) return@withContext emptyList()
-                fetchDeezerArtistTopTracks(artistId, limit = 4).forEach { (t, a) ->
-                    addCandidate(t, a, 0.65)
-                }
-            }
-        }
-
-        // Playlists Deezer en complément (indispensable pour les sous-genres absents de /genre)
-        if (genreId == 0L || candidatesById.size < 28) {
-            val queries = playlistQueriesForStyle(wantedStyleId, apiQuery).shuffled().take(2)
-            for (query in queries) {
-                if (isCancelled()) return@withContext emptyList()
-                val playlistIds = searchDeezerPlaylists(query, limit = 5).shuffled().take(2)
-                for (pid in playlistIds) {
-                    if (isCancelled()) return@withContext emptyList()
-                    fetchDeezerPlaylistTracks(pid, limit = 40).forEach { (t, a) ->
-                        addCandidate(t, a, 0.55)
-                    }
-                    if (candidatesById.size >= 60) break
-                }
-            }
-        }
-
-        // 2. Tagging MusicBrainz uniquement s'il reste des écoutes ou inspirations "AUTO" à classer
+        // 1. Tagging MusicBrainz uniquement s'il reste des écoutes ou inspirations "AUTO" à classer
         val hasPendingAuto = initialHistory.any {
             !it.disliked &&
                 !(it.isSeed && it.seedStyleId != null && it.playCount == 0 && !it.liked) &&
@@ -942,8 +930,8 @@ object DeezerRecommendationEngine {
             initialHistory
         }
 
-        // 3. Personnalisation prioritaire avec les inspirations / likes / écoutes de ce style
-        val seeds = historySnapshot
+        // 2. Sélection des graines (les graines manuelles de ce style passent en priorité)
+        val rankedSeeds = historySnapshot
             .filter { entry ->
                 !entry.disliked && if (entry.seedStyleId != null) {
                     styleKey(entry.seedStyleId) == wantedStyleId
@@ -954,49 +942,173 @@ object DeezerRecommendationEngine {
             .sortedByDescending { entry ->
                 val ageDays = ((now - entry.lastPlayedAt).coerceAtLeast(0L) / 86_400_000.0)
                 val recencyBonus = 2.0 / (1.0 + ageDays / 7.0)
-                val likeBonus = if (entry.liked || entry.isSeed) 5.0 else 0.0
-                val playBonus = entry.playCount.coerceAtMost(10) * 1.3
+                val manualSeedBonus = if (entry.isSeed && entry.seedStyleId != null) 8.0 else 0.0
+                val likeBonus = if (entry.liked) 4.5 else if (entry.isSeed) 3.0 else 0.0
+                val playBonus = entry.playCount.coerceAtMost(10) * 1.2
                 val skipPenalty = entry.skipCount.coerceAtMost(6) * 0.9
-                likeBonus + playBonus + recencyBonus - skipPenalty
+                manualSeedBonus + likeBonus + playBonus + recencyBonus - skipPenalty
             }
             .distinctBy { normalizeSimple(it.artist) }
-            .take(6)
-            .shuffled()
-            .take(3)
 
+        val seeds = rankedSeeds.take(5)
         seedKeys.addAll(seeds.map { it.key })
         seedArtists.addAll(seeds.map { normalizeSimple(it.artist) })
+        val hasExplicitSeeds = seeds.isNotEmpty()
 
+        // 3. Graphe multi-graines (related artists + radio) avec détection de consensus inter-graines
+        val relatedArtistCounts = HashMap<Long, Pair<String, MutableSet<Long>>>()
         for (seed in seeds) {
             if (isCancelled()) return@withContext emptyList()
             val dzArtistId = resolveAndCacheDeezerArtistId(ctx, seed)
             if (dzArtistId <= 0L) continue
 
-            fetchDeezerArtistRadio(dzArtistId, limit = 25).forEach { (t, a) ->
-                val bonus = if (normalizeSimple(a) in seedArtists) 0.30 else 0.95
-                addCandidate(t, a, bonus)
+            // Artistes similaires : signal beaucoup plus pur que la radio sur les artistes crossover
+            val related = fetchDeezerRelatedArtists(dzArtistId, limit = 15)
+                .filter { normalizeSimple(it.second) !in seedArtists }
+            for ((relId, relName) in related) {
+                val entry = relatedArtistCounts.getOrPut(relId) { relName to HashSet() }
+                entry.second.add(dzArtistId)
+                artistRelatedSeeds.getOrPut(normalizeSimple(relName)) { HashSet() }.add(dzArtistId)
             }
 
             if (isCancelled()) return@withContext emptyList()
 
-            val related = fetchDeezerRelatedArtists(dzArtistId, limit = 12)
-                .filter { normalizeSimple(it.second) !in seedArtists }
-                .shuffled()
-                .take(4)
+            // Radio artiste : conservée pour enrichir & croiser, mais pénalisée si isolée (sans consensus)
+            fetchDeezerArtistRadio(dzArtistId, limit = 20).forEach { (t, a) ->
+                val sig = getOrCreateSignal(t, a) ?: return@forEach
+                sig.radioSeedIds.add(dzArtistId)
+                artistRadioSeeds.getOrPut(sig.artistKey) { HashSet() }.add(dzArtistId)
+            }
+        }
 
-            for ((relId, _) in related) {
+        // On interroge en priorité les artistes similaires partagés par plusieurs graines (consensus fort)
+        val topRelated = relatedArtistCounts.entries
+            .sortedWith(
+                compareByDescending<Map.Entry<Long, Pair<String, MutableSet<Long>>>> { it.value.second.size }
+                    .thenBy { Math.random() }
+            )
+            .take(if (seeds.size >= 2) 12 else 8)
+
+        for ((relId, pair) in topRelated) {
+            if (isCancelled()) return@withContext emptyList()
+            val originSeeds = pair.second
+            fetchDeezerArtistTopTracks(relId, limit = 3).forEach { (t, a) ->
+                val sig = getOrCreateSignal(t, a) ?: return@forEach
+                sig.relatedSeedIds.addAll(originSeeds)
+                artistRelatedSeeds.getOrPut(sig.artistKey) { HashSet() }.addAll(originSeeds)
+            }
+        }
+
+        // 4. Complément / démarrage à froid :
+        //    - Avec graines explicites : on évite le dump /genre/{parent} (source majeure de pop/rap hors sujet).
+        //      On ne complète avec des playlists filtrées par titre que si le graphe de graines est trop pauvre.
+        //    - Sans graines : playlists filtrées en priorité pour les sous-genres (house, techno, synthwave, lo-fi…).
+        val isSubgenre = isSubgenreQuery(apiQuery)
+        val needPlaylists = if (hasExplicitSeeds) {
+            signalsById.size < MIN_SEED_POOL_BEFORE_PLAYLIST_FALLBACK
+        } else {
+            isSubgenre || signalsById.size < 28
+        }
+
+        if (needPlaylists) {
+            val queries = playlistQueriesForStyle(wantedStyleId, apiQuery).shuffled().take(2)
+            for (query in queries) {
                 if (isCancelled()) return@withContext emptyList()
-                fetchDeezerArtistTopTracks(relId, limit = 4).forEach { (t, a) ->
-                    addCandidate(t, a, 0.85)
+                val playlistIds = searchDeezerPlaylists(query, apiQuery, limit = 8).shuffled().take(2)
+                for (pid in playlistIds) {
+                    if (isCancelled()) return@withContext emptyList()
+                    fetchDeezerPlaylistTracks(pid, limit = 35).forEach { (t, a) ->
+                        val sig = getOrCreateSignal(t, a) ?: return@forEach
+                        sig.playlistHits++
+                    }
+                    if (signalsById.size >= 60) break
                 }
             }
         }
 
-        if (candidatesById.isEmpty()) return@withContext emptyList()
+        // Dump /genre/{id} réservé au démarrage à froid pour un vrai genre racine (jamais un parent approximatif)
+        if (!hasExplicitSeeds && !isSubgenre) {
+            val genreId = resolveDeezerGenreId(wantedStyleId, apiQuery, allowParentFallback = false)
+            if (genreId > 0L) {
+                val artists = fetchDeezerGenreArtists(genreId).shuffled().take(8)
+                for (artistId in artists) {
+                    if (isCancelled()) return@withContext emptyList()
+                    fetchDeezerArtistTopTracks(artistId, limit = 3).forEach { (t, a) ->
+                        val sig = getOrCreateSignal(t, a) ?: return@forEach
+                        sig.fromExactGenre = true
+                    }
+                }
+            }
+        }
+
+        if (signalsById.isEmpty()) return@withContext emptyList()
+
+        // 5. Scoring de pertinence & filtrage des outliers radio isolés (ex: pop/rap dans la radio d'un DJ crossover)
+        val allSignals = signalsById.values.toList()
+        val strongSignalsCount = allSignals.count { sig ->
+            val relArtistCount = artistRelatedSeeds[sig.artistKey]?.size ?: 0
+            val radArtistCount = artistRadioSeeds[sig.artistKey]?.size ?: 0
+            relArtistCount >= 1 || radArtistCount >= 2 || sig.playlistHits >= 1 || sig.fromExactGenre
+        }
+        val dropIsolatedRadioOutliers = hasExplicitSeeds && strongSignalsCount >= MIN_STRONG_POOL_TO_DROP_RADIO_OUTLIERS
+
+        val scoredCandidates = allSignals.mapNotNull { sig ->
+            val relArtistSeeds = artistRelatedSeeds[sig.artistKey]?.size ?: 0
+            val radArtistSeeds = artistRadioSeeds[sig.artistKey]?.size ?: 0
+            val trackRel = sig.relatedSeedIds.size
+            val trackRad = sig.radioSeedIds.size
+
+            val isIsolatedRadioOnly = relArtistSeeds == 0 &&
+                radArtistSeeds == 1 &&
+                sig.playlistHits == 0 &&
+                !sig.isSeedArtist
+
+            if (dropIsolatedRadioOutliers && isIsolatedRadioOnly) {
+                return@mapNotNull null
+            }
+
+            var score = 0.0
+            // Consensus inter-graines sur les artistes similaires (signal le plus fiable)
+            if (relArtistSeeds >= 2) {
+                score += 1.25 + (relArtistSeeds - 2) * 0.45
+            } else if (relArtistSeeds == 1) {
+                score += 0.88
+            }
+            // Consensus inter-graines sur la radio
+            if (radArtistSeeds >= 2) {
+                score += 0.85 + (radArtistSeeds - 2) * 0.30
+            } else if (radArtistSeeds == 1 && relArtistSeeds == 0) {
+                score += 0.45
+            } else if (radArtistSeeds >= 1) {
+                score += 0.25
+            }
+            // Bonus si le morceau exact sort à la fois en related et en radio
+            if (trackRel > 0 && trackRad > 0) {
+                score += 0.35
+            }
+            // Bonus playlists vérifiées par titre
+            if (sig.playlistHits > 0) {
+                score += (if (hasExplicitSeeds) 0.35 else 0.72) + ((sig.playlistHits - 1).coerceAtMost(2) * 0.15)
+            }
+            // Genre exact en démarrage à froid
+            if (sig.fromExactGenre) {
+                score += 0.55
+            }
+            // Morceaux additionnels des artistes saisis manuellement (légèrement en retrait pour favoriser la découverte)
+            if (sig.isSeedArtist) {
+                score = maxOf(score, 0.48) - 0.10
+            }
+
+            Candidate(track = sig.track, score = score)
+        }
+
+        val effectiveList = if (scoredCandidates.isNotEmpty()) scoredCandidates else {
+            allSignals.map { Candidate(it.track, 0.40) }
+        }
 
         val artistCounts = HashMap<String, Int>()
-        candidatesById.values
-            .sortedByDescending { it.score + (Math.random() * 0.25) }
+        effectiveList
+            .sortedByDescending { it.score + (Math.random() * 0.10) }
             .filter { cand ->
                 val aKey = normalizeSimple(cand.track.artist)
                 val count = artistCounts[aKey] ?: 0
@@ -1011,6 +1123,12 @@ object DeezerRecommendationEngine {
             .map { it.track }
     }
 
+    /**
+     * Sélectionne [count] titres variés (1 artiste max par rafraîchissement si possible)
+     * en préservant le classement de pertinence produit par [buildPoolForStyle].
+     * Le pool est trié du plus pertinent au moins pertinent : l'aléa reste borné pour éviter
+     * qu'un titre en bas de pool n'écrase systématiquement le haut du classement.
+     */
     fun selectDiverseSuggestions(
         pool: List<TrackSuggestion>,
         likedKeys: Set<String>,
@@ -1018,21 +1136,26 @@ object DeezerRecommendationEngine {
         excludeVideoIds: Set<String> = emptySet(),
         count: Int = TrackConstants.SLOTS_COUNT
     ): List<TrackSuggestion> {
-        val allowed = pool.filter { track ->
-            val key = TrackUtils.normalizeTrackKey(track.title, track.artist)
-            track.videoId !in dislikedKeys && key !in dislikedKeys
-        }
-        if (allowed.isEmpty()) return emptyList()
+        val allowedWithRank = pool
+            .mapIndexedNotNull { idx, track ->
+                val key = TrackUtils.normalizeTrackKey(track.title, track.artist)
+                if (track.videoId in dislikedKeys || key in dislikedKeys) null else (idx to track)
+            }
+        if (allowedWithRank.isEmpty()) return emptyList()
 
-        val fresh = allowed.filter { it.videoId !in excludeVideoIds }
-        val source = if (fresh.size >= count) fresh else allowed
+        val fresh = allowedWithRank.filter { (_, track) -> track.videoId !in excludeVideoIds }
+        val source = if (fresh.size >= count) fresh else allowedWithRank
+        val denom = pool.size.coerceAtLeast(1).toDouble()
 
         val ordered = source
-            .sortedByDescending { track ->
+            .sortedByDescending { (rankIdx, track) ->
                 val key = TrackUtils.normalizeTrackKey(track.title, track.artist)
-                val likedBoost = if (track.videoId in likedKeys || key in likedKeys) 1.0 else 0.0
-                likedBoost + Math.random()
+                val rankScore = (1.0 - (rankIdx.toDouble() / denom)) * 0.72
+                val likedBoost = if (track.videoId in likedKeys || key in likedKeys) 0.55 else 0.0
+                val jitter = Math.random() * 0.34
+                rankScore + likedBoost + jitter
             }
+            .map { it.second }
 
         val picked = mutableListOf<TrackSuggestion>()
         val usedArtists = mutableSetOf<String>()
@@ -1340,13 +1463,30 @@ object DeezerRecommendationEngine {
         if (artistId <= 0L || isCancelled()) return@withContext emptyList()
 
         val rawPairs = mutableListOf<Pair<String, String>>()
-        rawPairs.addAll(fetchDeezerArtistRadio(artistId, 20))
+        val relatedArtistKeys = HashSet<String>()
+        val relatedTracks = mutableListOf<Pair<String, String>>()
         if (!isCancelled()) {
-            val related = fetchDeezerRelatedArtists(artistId, 5)
-            for ((relId, _) in related) {
+            val related = fetchDeezerRelatedArtists(artistId, 8)
+            for ((relId, relName) in related) {
                 if (isCancelled()) break
-                rawPairs.addAll(fetchDeezerArtistTopTracks(relId, 3))
+                relatedArtistKeys.add(normalizeSimple(relName))
+                relatedTracks.addAll(fetchDeezerArtistTopTracks(relId, 3))
             }
+        }
+        val radioTracks = if (!isCancelled()) fetchDeezerArtistRadio(artistId, 20) else emptyList()
+        val radioKeySet = radioTracks.map { historyKey(it.first, it.second) }.toSet()
+
+        // Priorité : pistes des artistes similaires aussi présentes en radio, puis artistes similaires, puis radio filtrée
+        val both = relatedTracks.filter { historyKey(it.first, it.second) in radioKeySet }
+        val relatedOnly = relatedTracks.filterNot { historyKey(it.first, it.second) in radioKeySet }
+        val radioFiltered = radioTracks.filter { normalizeSimple(it.second) in relatedArtistKeys }
+        val radioRest = radioTracks.filterNot { normalizeSimple(it.second) in relatedArtistKeys }
+
+        rawPairs.addAll(both)
+        rawPairs.addAll(relatedOnly)
+        rawPairs.addAll(radioFiltered)
+        if (rawPairs.size < 10) {
+            rawPairs.addAll(radioRest)
         }
         if (!isCancelled() && rawPairs.size < 8) {
             rawPairs.addAll(fetchDeezerArtistTopTracks(artistId, 10))
@@ -1374,28 +1514,36 @@ object DeezerRecommendationEngine {
     private suspend fun resolveAndCacheDeezerArtistId(context: Context, seed: HistoryEntry): Long {
         if (seed.deezerArtistId > 0L) return seed.deezerArtistId
 
-        val url = "$DEEZER_API/search/artist?q=${enc(seed.artist)}&limit=3"
+        val url = "$DEEZER_API/search/artist?q=${enc(seed.artist)}&limit=5"
         val body = httpGet(url, DEEZER_USER_AGENT) ?: return 0L
         val foundId = try {
             val root = JSONObject(body)
             if (root.has("error")) return 0L
             val arr = root.optJSONArray("data") ?: return 0L
             val wantNorm = normalizeSimple(seed.artist)
-            var matched = 0L
+            var bestExactId = 0L
+            var bestExactFans = -1L
+            var bestPartialId = 0L
+            var bestPartialFans = -1L
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optLong("id", 0L)
                 val name = normalizeSimple(obj.optString("name"))
+                val fans = obj.optLong("nb_fan", 0L)
                 if (id <= 0L || name.isBlank()) continue
-                if (name == wantNorm) {
-                    matched = id
-                    break
-                }
-                if (matched == 0L && (name.contains(wantNorm) || wantNorm.contains(name))) {
-                    matched = id
+                if (name == wantNorm && fans > bestExactFans) {
+                    bestExactId = id
+                    bestExactFans = fans
+                } else if (
+                    wantNorm.length >= 4 &&
+                    Regex("\\b${Regex.escape(wantNorm)}\\b").containsMatchIn(name) &&
+                    fans > bestPartialFans
+                ) {
+                    bestPartialId = id
+                    bestPartialFans = fans
                 }
             }
-            matched
+            if (bestExactId > 0L) bestExactId else bestPartialId
         } catch (_: Exception) {
             0L
         }
@@ -1449,21 +1597,63 @@ object DeezerRecommendationEngine {
         }
     }
 
-    private fun searchDeezerPlaylists(query: String, limit: Int): List<Long> {
+    private fun isSubgenreQuery(apiQuery: String): Boolean {
+        val q = stripAccentsLower(apiQuery)
+        return q in setOf(
+            "house", "deep house", "tech house", "techno", "synthwave", "retrowave",
+            "drum and bass", "dnb", "dubstep", "trance", "disco", "french touch",
+            "lo-fi", "lofi", "lo fi", "ambient", "indie", "indie rock", "punk",
+            "punk rock", "classic rock", "acoustic", "rap francais", "french rap",
+            "pop francaise", "rock francais", "metalcore", "deathcore"
+        )
+    }
+
+    private fun isPlaylistTitleRelevant(playlistTitleRaw: String, apiQuery: String): Boolean {
+        val title = stripAccentsLower(playlistTitleRaw)
+        val q = stripAccentsLower(apiQuery)
+        if (title.isBlank() || q.isBlank()) return false
+
+        val tokens = q.split(Regex("[^a-z0-9]+"))
+            .filter { it.length >= 2 && it !in GENERIC_QUERY_STOP_WORDS }
+        if (tokens.isEmpty()) return false
+        if (tokens.any { tok -> !Regex("\\b${Regex.escape(tok)}\\b").containsMatchIn(title) }) {
+            return false
+        }
+
+        // Rejette les playlists fourre-tout (ex: "House Party Pop & Rap", "TikTok Top 50") sauf si demandé
+        val blockedIfUnrequested = listOf(
+            "tiktok", "top 50", "top 100", "global hits", "chart hits",
+            "pop hits", "rap hits", "rnb", "r&b", "hip hop", "hip-hop",
+            "variete", "chanson", "party pop", "pop party", "rap party"
+        )
+        for (bad in blockedIfUnrequested) {
+            if (bad in title && bad !in q) return false
+        }
+        return true
+    }
+
+    private fun searchDeezerPlaylists(query: String, apiQuery: String, limit: Int): List<Long> {
         val body = httpGet("$DEEZER_API/search/playlist?q=${enc(query)}&limit=$limit", DEEZER_USER_AGENT)
             ?: return emptyList()
         return try {
             val root = JSONObject(body)
             if (root.has("error")) return emptyList()
             val arr = root.optJSONArray("data") ?: return emptyList()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optLong("id", 0L)
-                    val nbTracks = obj.optInt("nb_tracks", 0)
-                    if (id > 0L && nbTracks >= 10) add(id)
+            val verified = mutableListOf<Long>()
+            val fallback = mutableListOf<Long>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val id = obj.optLong("id", 0L)
+                val nbTracks = obj.optInt("nb_tracks", 0)
+                val title = obj.optString("title")
+                if (id <= 0L || nbTracks < 10) continue
+                if (isPlaylistTitleRelevant(title, apiQuery)) {
+                    verified.add(id)
+                } else {
+                    fallback.add(id)
                 }
             }
+            if (verified.isNotEmpty()) verified else fallback.take(1)
         } catch (_: Exception) {
             emptyList()
         }
@@ -1475,7 +1665,11 @@ object DeezerRecommendationEngine {
         return parseDeezerTrackList(body)
     }
 
-    private fun resolveDeezerGenreId(wantedStyleId: String, apiQuery: String): Long {
+    private fun resolveDeezerGenreId(
+        wantedStyleId: String,
+        apiQuery: String,
+        allowParentFallback: Boolean = true
+    ): Long {
         val genres = cachedDeezerGenres ?: run {
             val body = httpGet(
                 urlString = "$DEEZER_API/genre",
@@ -1502,8 +1696,23 @@ object DeezerRecommendationEngine {
         val q = stripAccentsLower(apiQuery)
         // 1. Correspondance exacte avec le tag choisi dans l'auto-complétion
         genres.firstOrNull { it.second == q }?.let { return it.first }
+        if (!allowParentFallback) {
+            // Alias directs 1:1 uniquement (jamais dance/pop pour house/techno/synthwave)
+            val exactAliases = when (q) {
+                "electronic", "electro" -> listOf("electro", "electronic")
+                "french pop" -> listOf("chanson francaise", "variete francaise")
+                "hip hop", "rap" -> listOf("rap/hip hop", "rap hip hop", "rap", "hip hop")
+                "classical" -> listOf("classique", "classical")
+                "soul funk" -> listOf("soul & funk", "soul funk", "funk", "soul")
+                else -> listOf(q)
+            }
+            for (alias in exactAliases) {
+                genres.firstOrNull { it.second == alias }?.let { return it.first }
+            }
+            return 0L
+        }
 
-        // 2. Alias bilingues et presets courants
+        // 2. Alias bilingues et presets courants (fallback large)
         val keywords = when (wantedStyleId) {
             "metal" -> if (q == "metal") listOf("metal", "rock") else null
             "rock" -> if (q == "classic rock") listOf("rock") else null
