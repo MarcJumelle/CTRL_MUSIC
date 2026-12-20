@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<full-backup-content>
+    <include domain="file" path="widget_config.json" />
+    <include domain="file" path="listening_history.json" />
+    <include domain="file" path="datastore/ytm_cmd_prefs.preferences_pb" />
+    <include domain="sharedpref" path="ytm_cmd_onboarding.xml" />
+    <include domain="sharedpref" path="ytm_cmd_seed_meta.xml" />
+</full-backup-content>

@@ -15,9 +15,43 @@ android {
         versionName = "2.0-responsive"
     }
 
+    val keystorePath = System.getenv("ANDROID_KEYSTORE_PATH")?.takeIf { it.isNotBlank() }
+    val keystoreFile = keystorePath?.let { file(it) }?.takeIf { it.exists() }
+    val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")?.takeIf { it.isNotBlank() }
+    val keyAliasName = System.getenv("ANDROID_KEY_ALIAS")?.takeIf { it.isNotBlank() }
+    val keyPasswordValue = System.getenv("ANDROID_KEY_PASSWORD")?.takeIf { it.isNotBlank() }
+        ?: keystorePassword
+    val hasFixedKeystore = keystoreFile != null &&
+        keystorePassword != null &&
+        keyAliasName != null &&
+        keyPasswordValue != null
+
+    signingConfigs {
+        if (keystoreFile != null &&
+            keystorePassword != null &&
+            keyAliasName != null &&
+            keyPasswordValue != null
+        ) {
+            create("stable") {
+                storeFile = keystoreFile
+                storePassword = keystorePassword
+                keyAlias = keyAliasName
+                keyPassword = keyPasswordValue
+            }
+        }
+    }
+
     buildTypes {
+        debug {
+            if (hasFixedKeystore) {
+                signingConfig = signingConfigs.getByName("stable")
+            }
+        }
         release {
             isMinifyEnabled = false
+            if (hasFixedKeystore) {
+                signingConfig = signingConfigs.getByName("stable")
+            }
         }
     }
 

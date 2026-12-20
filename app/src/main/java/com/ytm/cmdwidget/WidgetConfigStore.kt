@@ -390,6 +390,7 @@ object WidgetConfigStore {
             loaded = true
             stateFlow.value = normalized
         }
+        runCatching { BackupSyncManager.scheduleAutoSync(appCtx) }
         return normalized
     }
 

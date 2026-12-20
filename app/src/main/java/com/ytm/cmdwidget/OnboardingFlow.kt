@@ -149,7 +149,8 @@ internal fun openBatterySettings(context: Context) {
 internal fun OnboardingScreen(
     savedConfig: WidgetConfig,
     palette: CmdPalette,
-    onFinished: () -> Unit
+    onFinished: () -> Unit,
+    onRestoreBackup: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -445,6 +446,16 @@ internal fun OnboardingScreen(
                             height = 36.dp,
                             fontSize = 10.sp,
                             onClick = { applySelectedPackAndAdvance() }
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        CmdPillButton(
+                            text = "↺ RESTAURER MA CONFIG (JSON)",
+                            bg = palette.pill,
+                            fg = palette.cmdGreenText,
+                            modifier = Modifier.fillMaxWidth(),
+                            height = 34.dp,
+                            fontSize = 9.sp,
+                            onClick = onRestoreBackup
                         )
                     }
                 }

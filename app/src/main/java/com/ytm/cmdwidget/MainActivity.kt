@@ -187,6 +187,7 @@ private fun CmdConfigApp() {
     var nowArtist by remember { mutableStateOf("") }
     var ambientColorInt by remember { mutableIntStateOf(TrackConstants.DEFAULT_AMBIENT_COLOR) }
     var showOnboarding by remember { mutableStateOf(!OnboardingPrefs.isDone(context)) }
+    var backupStatus by remember { mutableStateOf(BackupSyncManager.getStatus(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
     val palette = remember(savedConfig.themePreset, savedConfig.dynamicAppTint, ambientColorInt) {
@@ -236,13 +237,13 @@ private fun CmdConfigApp() {
             scope.launch {
                 val ok = withContext(Dispatchers.IO) {
                     runCatching {
-                        val json = WidgetConfigStore.exportToJsonString(context)
+                        val json = BackupSyncManager.exportFullBackupJson(context)
                         context.contentResolver.openOutputStream(uri)?.use { out ->
                             out.write(json.toByteArray(Charsets.UTF_8))
                         }
                     }.isSuccess
                 }
-                statusMessage = if (ok) "Export JSON terminé." else "Échec de l'export JSON."
+                statusMessage = if (ok) "Sauvegarde complète JSON exportée." else "Échec de l'export JSON."
             }
         }
     }
@@ -259,8 +260,7 @@ private fun CmdConfigApp() {
                                 ?.toString(Charsets.UTF_8)
                                 ?: error("Fichier trop volumineux (max 2 Mo)")
                         } ?: error("Fichier vide")
-                        val imported = WidgetConfigStore.importFromJsonString(context, raw).getOrThrow()
-                        DeezerRecommendationEngine.applyConfigSeeds(context, imported.seeds)
+                        val imported = BackupSyncManager.importFullBackupJson(context, raw).getOrThrow()
                         YtmGlanceWidget().updateAll(context)
                         SuggestionsWorker.enqueue(
                             context,
@@ -270,10 +270,34 @@ private fun CmdConfigApp() {
                     }
                 }
                 if (result.isSuccess) {
+                    showOnboarding = false
                     configVersion++
-                    statusMessage = "Config importée et synchronisée."
+                    reloadNowPlaying()
+                    statusMessage = "Config complète restaurée et synchronisée."
                 } else {
                     statusMessage = "JSON invalide : import annulé."
+                }
+            }
+        }
+    }
+
+    val backupFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri ->
+        if (treeUri != null) {
+            scope.launch {
+                val ok = withContext(Dispatchers.IO) {
+                    if (BackupSyncManager.setBackupFolder(context, treeUri)) {
+                        BackupSyncManager.syncNow(context)
+                    } else {
+                        false
+                    }
+                }
+                backupStatus = BackupSyncManager.getStatus(context)
+                statusMessage = if (ok) {
+                    "Sauvegarde auto activée (${BackupSyncManager.BACKUP_FILE_NAME})."
+                } else {
+                    "Impossible d'écrire dans ce dossier."
                 }
             }
         }
@@ -305,6 +329,11 @@ private fun CmdConfigApp() {
                 showOnboarding = false
                 configVersion++
                 reloadNowPlaying()
+            },
+            onRestoreBackup = {
+                importLauncher.launch(
+                    arrayOf("application/json", "text/plain", "application/octet-stream")
+                )
             }
         )
     } else {
@@ -527,13 +556,14 @@ private fun CmdConfigApp() {
                                 scope.launch {
                                     val res = withContext(Dispatchers.IO) {
                                         runCatching {
-                                            val imported = WidgetConfigStore.importFromJsonString(context, pasted).getOrThrow()
+                                            val imported = BackupSyncManager.importFullBackupJson(context, pasted).getOrThrow()
                                             YtmGlanceWidget().updateAll(context)
                                             imported
                                         }
                                     }
                                     if (res.isSuccess) {
                                         configVersion++
+                                        reloadNowPlaying()
                                         statusMessage = "Config collée et appliquée."
                                     } else {
                                         statusMessage = "JSON invalide dans le presse-papiers."
@@ -548,13 +578,55 @@ private fun CmdConfigApp() {
                         palette = palette,
                         listenerEnabled = listenerEnabled,
                         batteryOk = batteryOk,
+                        backupStatus = backupStatus,
                         onOpenListenerSettings = {
                             runCatching {
                                 context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                             }
                         },
                         onOpenBatterySettings = { openBatterySettings(context) },
-                        onRefreshStatus = { reloadNowPlaying() },
+                        onRefreshStatus = {
+                            backupStatus = BackupSyncManager.getStatus(context)
+                            reloadNowPlaying()
+                        },
+                        onPickBackupFolder = { backupFolderLauncher.launch(null) },
+                        onSyncBackupNow = {
+                            scope.launch {
+                                val ok = withContext(Dispatchers.IO) { BackupSyncManager.syncNow(context) }
+                                backupStatus = BackupSyncManager.getStatus(context)
+                                statusMessage = if (ok) {
+                                    "Miroir ${BackupSyncManager.BACKUP_FILE_NAME} mis à jour."
+                                } else {
+                                    "Échec d'écriture dans le dossier choisi."
+                                }
+                            }
+                        },
+                        onRestoreBackupFolder = {
+                            scope.launch {
+                                val res = withContext(Dispatchers.IO) {
+                                    BackupSyncManager.restoreFromFolder(context).also { r ->
+                                        if (r.isSuccess) {
+                                            YtmGlanceWidget().updateAll(context)
+                                            r.getOrNull()?.enabledStyles()?.firstOrNull()?.id?.let { sid ->
+                                                SuggestionsWorker.enqueue(context, style = sid, forceNetwork = true)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (res.isSuccess) {
+                                    configVersion++
+                                    reloadNowPlaying()
+                                    statusMessage = "Config restaurée depuis ${BackupSyncManager.BACKUP_FILE_NAME}."
+                                } else {
+                                    statusMessage = res.exceptionOrNull()?.message ?: "Échec de la restauration."
+                                }
+                            }
+                        },
+                        onClearBackupFolder = {
+                            BackupSyncManager.clearBackupFolder(context)
+                            backupStatus = BackupSyncManager.getStatus(context)
+                            statusMessage = "Dossier miroir retiré."
+                        },
                         onUpdatePlayerSource = { mode, allowed, msg ->
                             scope.launch {
                                 withContext(Dispatchers.IO) {
@@ -2103,9 +2175,14 @@ private fun SystemTabContent(
     palette: CmdPalette,
     listenerEnabled: Boolean,
     batteryOk: Boolean,
+    backupStatus: BackupFolderStatus,
     onOpenListenerSettings: () -> Unit,
     onOpenBatterySettings: () -> Unit,
     onRefreshStatus: () -> Unit,
+    onPickBackupFolder: () -> Unit,
+    onSyncBackupNow: () -> Unit,
+    onRestoreBackupFolder: () -> Unit,
+    onClearBackupFolder: () -> Unit,
     onUpdatePlayerSource: (PlayerSourceMode, Set<String>, String) -> Unit,
     onReschedulePeriodic: () -> Unit,
     onToggleAccents: (Boolean) -> Unit,
@@ -2359,8 +2436,99 @@ private fun SystemTabContent(
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "SAUVEGARDE & RESET", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(6.dp))
+        CmdText(text = "SAUVEGARDE AUTO (RÉINSTALLATION)", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(5.dp))
+        CmdText(
+            text = "● AUTO BACKUP ANDROID ACTIF (GOOGLE DRIVE)",
+            color = palette.cmdGreenText,
+            fontSize = 9.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(4.dp))
+        CmdText(
+            text = "Conserve config, thèmes, genres, seeds et likes/dislikes. Pour un fichier local garanti même après désinstallation complète :",
+            color = palette.textMuted.copy(alpha = 0.8f),
+            fontSize = 8.sp,
+            maxLines = 3
+        )
+        Spacer(modifier = Modifier.height(7.dp))
+        if (backupStatus.isConfigured) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(palette.pill)
+                    .padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                CmdText(
+                    text = "● MIROIR : ${backupStatus.displayLabel}/${BackupSyncManager.BACKUP_FILE_NAME}",
+                    color = palette.cmdGreenText,
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                CmdText(
+                    text = backupStatus.formattedLastSync(),
+                    color = palette.textMuted,
+                    fontSize = 8.sp
+                )
+            }
+            Spacer(modifier = Modifier.height(6.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                CmdPillButton(
+                    text = "SAUVER",
+                    bg = palette.cmdGreen,
+                    fg = Color.Black,
+                    modifier = Modifier.weight(1f),
+                    height = 30.dp,
+                    fontSize = 9.sp,
+                    onClick = onSyncBackupNow
+                )
+                CmdPillButton(
+                    text = "RESTAURER",
+                    bg = palette.pill,
+                    fg = palette.textPrimary,
+                    modifier = Modifier.weight(1f),
+                    height = 30.dp,
+                    fontSize = 9.sp,
+                    onClick = onRestoreBackupFolder
+                )
+            }
+            Spacer(modifier = Modifier.height(5.dp))
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                CmdPillButton(
+                    text = "CHANGER DOSSIER",
+                    bg = palette.pill,
+                    fg = palette.textMuted,
+                    modifier = Modifier.weight(1f),
+                    height = 28.dp,
+                    fontSize = 8.sp,
+                    onClick = onPickBackupFolder
+                )
+                CmdPillButton(
+                    text = "DÉSACTIVER",
+                    bg = palette.pill,
+                    fg = palette.danger,
+                    modifier = Modifier.weight(1f),
+                    height = 28.dp,
+                    fontSize = 8.sp,
+                    onClick = onClearBackupFolder
+                )
+            }
+        } else {
+            CmdPillButton(
+                text = "CHOISIR UN DOSSIER MIROIR AUTO",
+                bg = palette.cmdGreen,
+                fg = Color.Black,
+                modifier = Modifier.fillMaxWidth(),
+                height = 34.dp,
+                fontSize = 9.sp,
+                onClick = onPickBackupFolder
+            )
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        CmdText(text = "EXPORT / IMPORT MANUEL", color = palette.textMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(5.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CmdPillButton(
                 text = "EXPORTER JSON",

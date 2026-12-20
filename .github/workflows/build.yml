@@ -33,8 +33,38 @@ jobs:
         with:
           gradle-version: '8.7'
 
+      - name: Prepare fixed signing keystore (optional)
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ]; then
+            KS_PATH="$RUNNER_TEMP/ctrl_music.keystore"
+            printf '%s' "$ANDROID_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KS_PATH"
+            chmod 600 "$KS_PATH"
+            if [ ! -s "$KS_PATH" ]; then
+              echo "::error::Le secret ANDROID_KEYSTORE_BASE64 est invalide (fichier vide après décodage)."
+              exit 1
+            fi
+            echo "ANDROID_KEYSTORE_PATH=$KS_PATH" >> "$GITHUB_ENV"
+            echo "::notice::Signature fixe activée pour cet APK (mises à jour sans désinstallation)."
+          elif [ -n "$ANDROID_KEYSTORE_BASE64" ] || [ -n "$ANDROID_KEYSTORE_PASSWORD" ] || [ -n "$ANDROID_KEY_ALIAS" ]; then
+            echo "::warning::Secrets de signature incomplets (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD et ANDROID_KEY_ALIAS requis) : signature debug éphémère utilisée."
+          else
+            echo "::warning::Secrets de signature non configurés : signature debug éphémère utilisée."
+          fi
+
       - name: Run unit tests, lint and build Debug APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: gradle testDebugUnitTest lintDebug assembleDebug --no-daemon --stacktrace
+
+      - name: Clean up temporary keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/ctrl_music.keystore"
 
       - name: Upload APK Artifact
         uses: actions/upload-artifact@v4

@@ -643,6 +643,32 @@ object MusicRepository {
     suspend fun getActiveStyle(context: Context): String =
         appContext(context).dataStore.data.first()[KEY_ACTIVE_STYLE] ?: TrackConstants.DEFAULT_STYLE
 
+    suspend fun exportPlaybackPrefsSnapshot(context: Context): PlaybackPrefsSnapshot =
+        withContext(Dispatchers.IO) {
+            val prefs = appContext(context).dataStore.data.first()
+            PlaybackPrefsSnapshot(
+                activeStyle = prefs[KEY_ACTIVE_STYLE] ?: TrackConstants.DEFAULT_STYLE,
+                likedKeys = prefs[KEY_LIKED_KEYS]?.toSet().orEmpty(),
+                dislikedKeys = prefs[KEY_DISLIKED_KEYS]?.toSet().orEmpty()
+            )
+        }
+
+    suspend fun importPlaybackPrefsSnapshot(
+        context: Context,
+        activeStyle: String,
+        likedKeys: Set<String>,
+        dislikedKeys: Set<String>
+    ) = withContext(Dispatchers.IO) {
+        val ctx = appContext(context)
+        ioMutex.withLock {
+            ctx.dataStore.edit { prefs ->
+                prefs[KEY_ACTIVE_STYLE] = activeStyle
+                prefs[KEY_LIKED_KEYS] = likedKeys
+                prefs[KEY_DISLIKED_KEYS] = dislikedKeys
+            }
+        }
+    }
+
     suspend fun toggleLikeCurrent(context: Context) = withContext(Dispatchers.IO) {
         val ctx = appContext(context)
         var feedbackUpdate: Triple<String, String, Pair<TrackFeedback, String?>>? = null

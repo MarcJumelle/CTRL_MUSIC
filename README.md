@@ -34,3 +34,23 @@ Widget Android pour YouTube Music (et lecteurs média compatibles) inspiré de N
 
 ## Intégration continue
 - `.github/workflows/build.yml` : exécute `testDebugUnitTest`, `lintDebug` et `assembleDebug` (JDK 17 / Gradle 8.7) à chaque push ou pull request sur `main` et publie l'APK en artefact (`CTRL_MUSIC-apk`, rétention 14 jours).
+
+### Signature fixe (mises à jour sans désinstaller)
+Par défaut, GitHub Actions génère une clé debug différente à chaque build, ce qui oblige à désinstaller l'app avant une mise à jour. Pour signer tous les APK avec la même clé :
+
+1. Générer un keystore localement (à conserver en lieu sûr, ne jamais le committer) :
+   ```bash
+   keytool -genkeypair -v -keystore ctrl_music.jks -storetype PKCS12 -keyalg RSA -keysize 2048 -validity 10000 -alias ctrl_music
+   ```
+2. L'encoder en Base64 :
+   ```bash
+   base64 -w 0 ctrl_music.jks
+   ```
+   *(macOS : `base64 -i ctrl_music.jks | tr -d '\n'`)*
+3. Ajouter ces secrets dans GitHub (**Settings → Secrets and variables → Actions**) :
+   - `ANDROID_KEYSTORE_BASE64` : la sortie Base64 complète
+   - `ANDROID_KEYSTORE_PASSWORD` : le mot de passe du keystore
+   - `ANDROID_KEY_ALIAS` : `ctrl_music` (ou l'alias choisi)
+   - `ANDROID_KEY_PASSWORD` *(optionnel)* : mot de passe de la clé si différent de `ANDROID_KEYSTORE_PASSWORD`
+
+Tant que ces secrets ne sont pas définis, le build reste fonctionnel avec la signature debug par défaut. Une seule réinstallation sera nécessaire lors du tout premier passage vers votre clé fixe.
