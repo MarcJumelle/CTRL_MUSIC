@@ -14,7 +14,9 @@ import {
   Check,
   Palette,
   Radio,
+  BookOpen,
 } from 'lucide-react';
+import userGuideHtml from '../docs/guide-utilisateur.html?raw';
 
 interface Track {
   videoId: string;
@@ -293,6 +295,7 @@ export default function App() {
   const [confirmDislike, setConfirmDislike] = useState(false);
   const [elapsedSec, setElapsedSec] = useState(112);
   const [radioSeed, setRadioSeed] = useState<string | null>(null);
+  const [showUserDoc, setShowUserDoc] = useState(false);
 
   const tracks = FALLBACK_TRACKS[activeStyle];
   const currentTrack = tracks[trackIndex % tracks.length];
@@ -313,6 +316,20 @@ export default function App() {
     }, 1000);
     return () => window.clearInterval(timer);
   }, [isPlaying, currentTrack.durationSec]);
+
+  useEffect(() => {
+    if (!showUserDoc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowUserDoc(false);
+    };
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showUserDoc]);
 
   const handleSelectStyle = (id: StyleId) => {
     setActiveStyle(id);
@@ -373,12 +390,27 @@ export default function App() {
               </p>
             </div>
           </div>
-          <div
-            className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-[#141414] border border-[#2E2E2E] text-xs self-start"
-            style={{ color: theme.accentText }}
-          >
-            <Check className="w-3.5 h-3.5" />
-            <span>{IMPORTED_FILES.length} fichiers prêts</span>
+          <div className="flex items-center gap-2 self-start sm:self-center shrink-0">
+            <div
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md bg-[#141414] border border-[#2E2E2E] text-xs whitespace-nowrap"
+              style={{ color: theme.accentText }}
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>{IMPORTED_FILES.length} fichiers prêts</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowUserDoc(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-semibold whitespace-nowrap transition-colors hover:brightness-110 focus-visible:outline-none focus-visible:ring-2"
+              style={{
+                backgroundColor: theme.accent,
+                borderColor: theme.accent,
+                color: '#07120A',
+              }}
+            >
+              <BookOpen className="w-3.5 h-3.5" />
+              <span>doc utilisateur</span>
+            </button>
           </div>
         </header>
 
@@ -837,6 +869,36 @@ export default function App() {
           </div>
         </section>
       </div>
+
+      {showUserDoc && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="doc utilisateur"
+          className="fixed inset-0 z-50 flex flex-col bg-black/95"
+        >
+          <div className="flex items-center justify-between gap-4 px-5 py-3 border-b border-[#2E2E2E] bg-[#0C0E10] shrink-0">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <BookOpen className="w-4 h-4 shrink-0" style={{ color: theme.accentText }} />
+              <span className="text-sm font-semibold truncate">doc utilisateur</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowUserDoc(false)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#141414] border border-[#2E2E2E] text-xs text-[#F5F5F5] hover:border-[#4A4A4A] transition-colors whitespace-nowrap shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Fermer</span>
+            </button>
+          </div>
+          <iframe
+            srcDoc={userGuideHtml}
+            sandbox="allow-scripts"
+            title="doc utilisateur CTRL_MUSIC"
+            className="w-full flex-1 border-0 bg-[#0C0E10]"
+          />
+        </div>
+      )}
     </div>
   );
 }
