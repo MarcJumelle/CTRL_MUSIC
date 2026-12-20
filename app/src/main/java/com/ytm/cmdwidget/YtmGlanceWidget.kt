@@ -109,9 +109,15 @@ class YtmGlanceWidget : GlanceAppWidget() {
                 .collectAsState(initial = initialState)
             val config by WidgetConfigStore.observe(context)
                 .collectAsState(initial = initialConfig)
+            val progressTick by MusicRepository.progressTickMs.collectAsState()
             val isCompact = LocalSize.current.height < 195.dp
 
-            WidgetRoot(state = state, config = config, isCompact = isCompact)
+            WidgetRoot(
+                state = state,
+                config = config,
+                isCompact = isCompact,
+                progressTickMs = progressTick
+            )
         }
     }
 
@@ -119,7 +125,8 @@ class YtmGlanceWidget : GlanceAppWidget() {
     private fun WidgetRoot(
         state: WidgetUiState,
         config: WidgetConfig,
-        isCompact: Boolean
+        isCompact: Boolean,
+        progressTickMs: Long
     ) {
         val cmdGreen = Color(config.themePreset.accentArgb)
         val cmdGreenText = Color(config.themePreset.accentTextArgb)
@@ -133,6 +140,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
             CompactWidgetLayout(
                 state = state,
                 config = config,
+                progressTickMs = progressTickMs,
                 cmdGreen = cmdGreen,
                 cmdGreenText = cmdGreenText,
                 textPrimary = textPrimary,
@@ -145,6 +153,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
             ExpandedWidgetLayout(
                 state = state,
                 config = config,
+                progressTickMs = progressTickMs,
                 cmdGreen = cmdGreen,
                 cmdGreenText = cmdGreenText,
                 textPrimary = textPrimary,
@@ -189,6 +198,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
     @Composable
     private fun DotMatrixProgressRow(
         playback: PlaybackSnapshot,
+        progressTickMs: Long,
         barWidthDp: Float,
         accentColor: Color,
         textMuted: Color,
@@ -202,7 +212,8 @@ class YtmGlanceWidget : GlanceAppWidget() {
             positionMs = playback.positionMs,
             durationMs = playback.durationMs,
             updatedAtMs = playback.positionUpdatedAtMs,
-            isPlaying = playback.isPlaying
+            isPlaying = playback.isPlaying,
+            nowMs = maxOf(progressTickMs, System.currentTimeMillis())
         )
         val fraction = if (playback.durationMs > 0L) {
             (livePos.toFloat() / playback.durationMs.toFloat()).coerceIn(0f, 1f)
@@ -254,6 +265,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
     private fun CompactWidgetLayout(
         state: WidgetUiState,
         config: WidgetConfig,
+        progressTickMs: Long,
         cmdGreen: Color,
         cmdGreenText: Color,
         textPrimary: Color,
@@ -318,6 +330,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                 Spacer(modifier = GlanceModifier.height(2.dp))
                                 DotMatrixProgressRow(
                                     playback = state.playback,
+                                    progressTickMs = progressTickMs,
                                     barWidthDp = widgetSize.width.value - 98f,
                                     accentColor = cmdGreenText,
                                     textMuted = textMuted,
@@ -383,6 +396,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
     private fun ExpandedWidgetLayout(
         state: WidgetUiState,
         config: WidgetConfig,
+        progressTickMs: Long,
         cmdGreen: Color,
         cmdGreenText: Color,
         textPrimary: Color,
@@ -527,6 +541,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                 Spacer(modifier = GlanceModifier.height(3.dp))
                                 DotMatrixProgressRow(
                                     playback = state.playback,
+                                    progressTickMs = progressTickMs,
                                     barWidthDp = widgetSize.width.value - 110f,
                                     accentColor = cmdGreenText,
                                     textMuted = textMuted,

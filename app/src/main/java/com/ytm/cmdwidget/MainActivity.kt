@@ -1,5 +1,6 @@
 package com.ytm.cmdwidget
 
+import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.ComponentName
@@ -76,6 +77,7 @@ import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -84,9 +86,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * Interface principale Jetpack Compose de CTRL_MUSIC structurée en 4 onglets :
- * `GENRES` (styles actifs), `SEEDS` (morceaux d'inspiration et likes/dislikes),
+ * `GENRES` (styles actifs), `INSPIRATIONS` (morceaux d'inspiration et likes/dislikes),
  * `THÈMES` (palettes, densité dot-matrix, aperçu en direct et QR code),
- * `SYST.` (permissions, exclusion batterie, multi-lecteurs, sauvegarde auto et import/export JSON).
+ * `SYST.` (ajout du widget, permissions, exclusion batterie, multi-lecteurs, sauvegarde auto et import/export JSON).
  */
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -104,7 +106,7 @@ class MainActivity : ComponentActivity() {
 
 private enum class ConfigTab(val label: String) {
     GENRES("GENRES"),
-    SEEDS("SEEDS"),
+    SEEDS("INSPIRATIONS"),
     THEMES("THÈMES"),
     SYSTEM("SYST.")
 }
@@ -132,17 +134,24 @@ internal data class CmdPalette(
     val danger: Color = Color(0xFFE06C75)
 )
 
-private fun blendColor(base: Color, tintArgb: Int, amount: Float): Color {
-    val tr = ((tintArgb ushr 16) and 0xFF) / 255f
-    val tg = ((tintArgb ushr 8) and 0xFF) / 255f
-    val tb = (tintArgb and 0xFF) / 255f
-    val clamped = amount.coerceIn(0f, 1f)
-    return Color(
-        red = base.red + (tr - base.red) * clamped,
-        green = base.green + (tg - base.green) * clamped,
-        blue = base.blue + (tb - base.blue) * clamped,
-        alpha = base.alpha
-    )
+private suspend fun pinCtrlMusicWidget(context: Context): String {
+    val supported = runCatching {
+        AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported
+    }.getOrDefault(false)
+    if (!supported) {
+        return "Non supporté par ce launcher : fais un appui long sur l'accueil → Widgets → CTRL_MUSIC."
+    }
+    val ok = runCatching {
+        GlanceAppWidgetManager(context).requestPinGlanceAppWidget(
+            receiver = YtmWidgetReceiver::class.java,
+            preview = YtmGlanceWidget()
+        )
+    }.getOrDefault(false)
+    return if (ok) {
+        "Demande d'ajout du widget envoyée au launcher."
+    } else {
+        "Ajout impossible : fais un appui long sur l'accueil → Widgets → CTRL_MUSIC."
+    }
 }
 
 internal fun isNotificationListenerEnabled(context: Context): Boolean {
@@ -191,25 +200,15 @@ private fun CmdConfigApp() {
     var batteryOk by remember { mutableStateOf(isIgnoringBattery(context)) }
     var nowTitle by remember { mutableStateOf("") }
     var nowArtist by remember { mutableStateOf("") }
-    var ambientColorInt by remember { mutableIntStateOf(TrackConstants.DEFAULT_AMBIENT_COLOR) }
     var showOnboarding by remember { mutableStateOf(!OnboardingPrefs.isDone(context)) }
     var backupStatus by remember { mutableStateOf(BackupSyncManager.getStatus(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    val palette = remember(savedConfig.themePreset, savedConfig.dynamicAppTint, ambientColorInt) {
-        val base = CmdPalette(
+    val palette = remember(savedConfig.themePreset) {
+        CmdPalette(
             cmdGreen = Color(savedConfig.themePreset.accentArgb),
             cmdGreenText = Color(savedConfig.themePreset.accentTextArgb)
         )
-        if (savedConfig.dynamicAppTint && ambientColorInt != TrackConstants.DEFAULT_AMBIENT_COLOR) {
-            base.copy(
-                cardSurface = blendColor(base.cardSurface, ambientColorInt, 0.55f),
-                border = blendColor(base.border, ambientColorInt, 0.35f),
-                pill = blendColor(base.pill, ambientColorInt, 0.25f)
-            )
-        } else {
-            base
-        }
     }
 
     fun reloadNowPlaying() {
@@ -217,7 +216,6 @@ private fun CmdConfigApp() {
             val uiState = withContext(Dispatchers.IO) { MusicRepository.loadWidgetUiState(context) }
             nowTitle = uiState.playback.title
             nowArtist = uiState.playback.artist
-            ambientColorInt = uiState.playback.ambientColor
             listenerEnabled = isNotificationListenerEnabled(context)
             batteryOk = isIgnoringBattery(context)
         }
@@ -378,12 +376,26 @@ private fun CmdConfigApp() {
                         }
                         Spacer(modifier = Modifier.weight(1f))
                         CmdPillButton(
+                            text = "+ WIDGET",
+                            bg = palette.cmdGreen,
+                            fg = Color.Black,
+                            height = 30.dp,
+                            horizontalPadding = 10.dp,
+                            fontSize = 9.sp,
+                            onClick = {
+                                scope.launch {
+                                    statusMessage = pinCtrlMusicWidget(context)
+                                }
+                            }
+                        )
+                        Spacer(modifier = Modifier.width(5.dp))
+                        CmdPillButton(
                             text = "↻ SYNC",
                             bg = palette.pill,
                             fg = if (isSyncing) palette.textMuted else palette.cmdGreenText,
                             height = 30.dp,
-                            horizontalPadding = 12.dp,
-                            fontSize = 10.sp,
+                            horizontalPadding = 10.dp,
+                            fontSize = 9.sp,
                             onClick = {
                                 triggerGlobalSync(forceNetwork = true, message = "Synchronisation envoyée au widget.")
                             }
@@ -417,13 +429,19 @@ private fun CmdConfigApp() {
                     ) {
                         ConfigTab.values().forEach { tab ->
                             val selected = tab == activeTab
+                            val tabWeight = when (tab) {
+                                ConfigTab.SEEDS -> 1.45f
+                                ConfigTab.SYSTEM -> 0.85f
+                                else -> 1f
+                            }
                             CmdPillButton(
                                 text = tab.label,
                                 bg = if (selected) palette.cmdGreen else palette.pill,
                                 fg = if (selected) Color.Black else palette.textMuted,
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(tabWeight),
                                 height = 32.dp,
-                                fontSize = 10.sp,
+                                horizontalPadding = 2.dp,
+                                fontSize = 9.sp,
                                 onClick = {
                                     activeTab = tab
                                     statusMessage = null
@@ -664,17 +682,9 @@ private fun CmdConfigApp() {
                                 }
                             }
                         },
-                        onToggleDynamicTint = { enabled ->
+                        onPinWidget = {
                             scope.launch {
-                                withContext(Dispatchers.IO) {
-                                    WidgetConfigStore.save(context, savedConfig.copy(dynamicAppTint = enabled))
-                                }
-                                reloadNowPlaying()
-                                statusMessage = if (enabled) {
-                                    "Teinte ambiante dynamique activée."
-                                } else {
-                                    "Palette OLED noire classique activée."
-                                }
+                                statusMessage = pinCtrlMusicWidget(context)
                             }
                         },
                         onExportJson = { exportLauncher.launch("ctrl_music_config.json") },
@@ -1238,6 +1248,14 @@ private fun SeedsTabContent(
 
     val targetLabel = targetStyleId?.let { id -> savedConfig.findStyle(id)?.chipLabel ?: "AUTO" } ?: "AUTO"
     val targetCount = WidgetConfigStore.seedCountForStyle(savedConfig, targetStyleId)
+    val displayedSeeds = remember(savedConfig.seeds, targetStyleId) {
+        val base = if (targetStyleId == null) {
+            savedConfig.seeds
+        } else {
+            savedConfig.seeds.filter { it.styleId == targetStyleId }
+        }
+        base.sortedByDescending { it.addedAt }
+    }
 
     CmdCard(palette = palette) {
         Row(
@@ -1292,7 +1310,11 @@ private fun SeedsTabContent(
 
     CmdCard(palette = palette) {
         CmdText(
-            text = "GENRE CIBLE ($targetCount / ${WidgetConfigStore.MAX_SEEDS_PER_STYLE})",
+            text = if (targetStyleId == null) {
+                "GENRE CIBLE · AUTO (TOUTES : ${savedConfig.seeds.size})"
+            } else {
+                "GENRE CIBLE · $targetLabel ($targetCount / ${WidgetConfigStore.MAX_SEEDS_PER_STYLE})"
+            },
             color = palette.textMuted,
             fontSize = 9.sp
         )
@@ -1304,24 +1326,31 @@ private fun SeedsTabContent(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             CmdPillButton(
-                text = "AUTO",
+                text = "AUTO (${savedConfig.seeds.size})",
                 bg = if (targetStyleId == null) palette.cmdGreen else palette.pill,
                 fg = if (targetStyleId == null) Color.Black else palette.textMuted,
                 height = 28.dp,
                 horizontalPadding = 10.dp,
                 fontSize = 9.sp,
-                onClick = { targetStyleId = null }
+                onClick = {
+                    targetStyleId = null
+                    pendingRemoveKey = null
+                }
             )
             enabledStyles.forEach { st ->
                 val selected = targetStyleId == st.id
+                val stCount = WidgetConfigStore.seedCountForStyle(savedConfig, st.id)
                 CmdPillButton(
-                    text = st.chipLabel,
+                    text = "${st.chipLabel} ($stCount)",
                     bg = if (selected) palette.cmdGreen else palette.pill,
                     fg = if (selected) Color.Black else palette.textMuted,
                     height = 28.dp,
                     horizontalPadding = 10.dp,
                     fontSize = 9.sp,
-                    onClick = { targetStyleId = st.id }
+                    onClick = {
+                        targetStyleId = st.id
+                        pendingRemoveKey = null
+                    }
                 )
             }
         }
@@ -1567,27 +1596,39 @@ private fun SeedsTabContent(
 
     CmdCard(palette = palette) {
         CmdText(
-            text = "INSPIRATIONS · $targetLabel ($targetCount / ${WidgetConfigStore.MAX_SEEDS_PER_STYLE})",
+            text = if (targetStyleId == null) {
+                "INSPIRATIONS · TOUTES (${displayedSeeds.size})"
+            } else {
+                "INSPIRATIONS · $targetLabel (${displayedSeeds.size} / ${WidgetConfigStore.MAX_SEEDS_PER_STYLE})"
+            },
             color = palette.cmdGreenText,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold
         )
         CmdText(
-            text = "Total tous styles (actifs et désactivés) : ${savedConfig.seeds.size}",
+            text = if (targetStyleId == null) {
+                "Toutes tes inspirations (tous genres confondus). Quota AUTO non classé : $targetCount / ${WidgetConfigStore.MAX_SEEDS_PER_STYLE}."
+            } else {
+                "Inspirations enregistrées uniquement pour le genre $targetLabel."
+            },
             color = palette.textMuted,
             fontSize = 9.sp
         )
         Spacer(modifier = Modifier.height(6.dp))
 
-        if (savedConfig.seeds.isEmpty()) {
+        if (displayedSeeds.isEmpty()) {
             CmdText(
-                text = "Aucune inspiration enregistrée. Ajoutez des morceaux ci-dessus pour orienter les recommandations dès le premier lancement.",
+                text = if (targetStyleId == null) {
+                    "Aucune inspiration enregistrée. Ajoute des morceaux ci-dessus pour orienter les recommandations."
+                } else {
+                    "Aucune inspiration pour $targetLabel. Ajoute un morceau ci-dessus pour orienter ce genre."
+                },
                 color = palette.textMuted,
                 fontSize = 10.sp,
                 maxLines = 3
             )
         } else {
-            savedConfig.seeds.forEachIndexed { idx, seed ->
+            displayedSeeds.forEachIndexed { idx, seed ->
                 if (idx > 0) Spacer(modifier = Modifier.height(5.dp))
                 val styleObj = seed.styleId?.let { id -> savedConfig.findStyle(id) }
                 val styleChip = when {
@@ -2083,31 +2124,6 @@ private fun ThemesTabContent(
                 }
             )
         }
-        Spacer(modifier = Modifier.height(7.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            CmdPillButton(
-                text = "TEINTE AMBIANTE",
-                bg = if (savedConfig.dynamicAppTint) palette.cmdGreen else palette.pill,
-                fg = if (savedConfig.dynamicAppTint) Color.Black else palette.textMuted,
-                modifier = Modifier.weight(1f),
-                height = 30.dp,
-                fontSize = 9.sp,
-                onClick = {
-                    onUpdateThemeConfig(savedConfig.copy(dynamicAppTint = true), "Teinte ambiante dynamique activée.")
-                }
-            )
-            CmdPillButton(
-                text = "NOIR OLED",
-                bg = if (!savedConfig.dynamicAppTint) palette.cmdGreen else palette.pill,
-                fg = if (!savedConfig.dynamicAppTint) Color.Black else palette.textMuted,
-                modifier = Modifier.weight(1f),
-                height = 30.dp,
-                fontSize = 9.sp,
-                onClick = {
-                    onUpdateThemeConfig(savedConfig.copy(dynamicAppTint = false), "Palette noire OLED classique.")
-                }
-            )
-        }
     }
 
     CmdCard(palette = palette) {
@@ -2192,13 +2208,34 @@ private fun SystemTabContent(
     onUpdatePlayerSource: (PlayerSourceMode, Set<String>, String) -> Unit,
     onReschedulePeriodic: () -> Unit,
     onToggleAccents: (Boolean) -> Unit,
-    onToggleDynamicTint: (Boolean) -> Unit,
+    onPinWidget: () -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
     onResetAll: () -> Unit,
     onOpenOnboarding: () -> Unit
 ) {
     var confirmReset by remember { mutableStateOf(false) }
+
+    CmdCard(palette = palette) {
+        CmdText(text = "WIDGET ÉCRAN D'ACCUEIL", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        Spacer(modifier = Modifier.height(4.dp))
+        CmdText(
+            text = "Ajoute CTRL_MUSIC sur ton écran d'accueil, puis étire-le vers le bas pour afficher les 4 pochettes de recommandations.",
+            color = palette.textMuted.copy(alpha = 0.8f),
+            fontSize = 9.sp,
+            maxLines = 2
+        )
+        Spacer(modifier = Modifier.height(7.dp))
+        CmdPillButton(
+            text = "+ AJOUTER LE WIDGET SUR L'ACCUEIL",
+            bg = palette.cmdGreen,
+            fg = Color.Black,
+            modifier = Modifier.fillMaxWidth(),
+            height = 36.dp,
+            fontSize = 10.sp,
+            onClick = onPinWidget
+        )
+    }
 
     CmdCard(palette = palette) {
         CmdText(text = "ACCÈS AUX NOTIFICATIONS", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -2410,38 +2447,6 @@ private fun SystemTabContent(
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "TEINTE DYNAMIQUE APP", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-        Spacer(modifier = Modifier.height(4.dp))
-        CmdText(
-            text = "Adapte subtilement les cartes à la pochette en cours de lecture.",
-            color = palette.textMuted.copy(alpha = 0.8f),
-            fontSize = 9.sp,
-            maxLines = 2
-        )
-        Spacer(modifier = Modifier.height(8.dp))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-            CmdPillButton(
-                text = "ON (AMBIANT)",
-                bg = if (savedConfig.dynamicAppTint) palette.cmdGreen else palette.pill,
-                fg = if (savedConfig.dynamicAppTint) Color.Black else palette.textMuted,
-                modifier = Modifier.weight(1f),
-                height = 32.dp,
-                fontSize = 9.sp,
-                onClick = { onToggleDynamicTint(true) }
-            )
-            CmdPillButton(
-                text = "OFF (OLED)",
-                bg = if (!savedConfig.dynamicAppTint) palette.cmdGreen else palette.pill,
-                fg = if (!savedConfig.dynamicAppTint) Color.Black else palette.textMuted,
-                modifier = Modifier.weight(1f),
-                height = 32.dp,
-                fontSize = 9.sp,
-                onClick = { onToggleDynamicTint(false) }
-            )
-        }
-    }
-
-    CmdCard(palette = palette) {
         CmdText(text = "SAUVEGARDE AUTO (RÉINSTALLATION)", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(5.dp))
         CmdText(
@@ -2452,7 +2457,7 @@ private fun SystemTabContent(
         )
         Spacer(modifier = Modifier.height(4.dp))
         CmdText(
-            text = "Conserve config, thèmes, genres, seeds et likes/dislikes. Pour un fichier local garanti même après désinstallation complète :",
+            text = "Conserve config, thèmes, genres, inspirations et likes/dislikes. Pour un fichier local garanti même après désinstallation complète :",
             color = palette.textMuted.copy(alpha = 0.8f),
             fontSize = 8.sp,
             maxLines = 3

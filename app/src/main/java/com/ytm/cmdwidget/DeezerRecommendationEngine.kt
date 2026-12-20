@@ -1026,17 +1026,14 @@ object DeezerRecommendationEngine {
             }
         }
 
-        // Dump /genre/{id} réservé au démarrage à froid pour un vrai genre racine (jamais un parent approximatif)
+        // Dump /chart/{genreId}/tracks réservé au démarrage à froid pour un vrai genre racine.
+        // Note : /genre/{id}/artists est cassé côté Deezer (renvoie le Top pop mondial quel que soit l'ID).
         if (!hasExplicitSeeds && !isSubgenre) {
             val genreId = resolveDeezerGenreId(wantedStyleId, apiQuery, allowParentFallback = false)
             if (genreId > 0L) {
-                val artists = fetchDeezerGenreArtists(genreId).shuffled().take(8)
-                for (artistId in artists) {
-                    if (isCancelled()) return@withContext emptyList()
-                    fetchDeezerArtistTopTracks(artistId, limit = 3).forEach { (t, a) ->
-                        val sig = getOrCreateSignal(t, a) ?: return@forEach
-                        sig.fromExactGenre = true
-                    }
+                fetchDeezerGenreChartTracks(genreId, limit = 30).forEach { (t, a) ->
+                    val sig = getOrCreateSignal(t, a) ?: return@forEach
+                    sig.fromExactGenre = true
                 }
             }
         }
@@ -1181,6 +1178,51 @@ object DeezerRecommendationEngine {
             }
         }
         return picked
+    }
+
+    /**
+     * Retourne les Inspirations non exclues associées à [style] (en priorité celles
+     * explicitement rattachées au genre, sinon celles en AUTO classées sur ce genre).
+     * Utilisé pour inclure systématiquement 1 morceau familier dans les recommandations.
+     */
+    suspend fun getBackupInspirationsForStyle(
+        context: Context,
+        style: String,
+        dislikedKeys: Set<String>
+    ): List<TrackSuggestion> = withContext(Dispatchers.IO) {
+        val ctx = context.applicationContext
+        val wantedStyleId = styleKey(style)
+        val configSeeds = WidgetConfigStore.get(ctx).seeds
+
+        fun toValidSuggestion(title: String, artist: String): TrackSuggestion? {
+            val cleanT = cleanTitle(title)
+            val cleanA = cleanArtist(artist)
+            if (cleanT.isBlank() || cleanA.isBlank()) return null
+            val key = TrackUtils.normalizeTrackKey(cleanT, cleanA)
+            val synthId = syntheticTrackId(cleanT, cleanA)
+            if (synthId in dislikedKeys || key in dislikedKeys) return null
+            return TrackSuggestion(videoId = synthId, title = cleanT, artist = cleanA, style = style)
+        }
+
+        val explicit = configSeeds
+            .filter { it.styleId != null && styleKey(it.styleId) == wantedStyleId }
+            .mapNotNull { toValidSuggestion(it.title, it.artist) }
+            .distinctBy { TrackUtils.normalizeTrackKey(it.title, it.artist) }
+
+        if (explicit.isNotEmpty()) return@withContext explicit
+
+        val autoFromHistory = historyMutex.withLock {
+            loadHistoryLocked(ctx).values
+                .filter {
+                    it.isSeed &&
+                        !it.disliked &&
+                        it.seedStyleId == null &&
+                        it.styles.any { s -> styleKey(s) == wantedStyleId }
+                }
+                .mapNotNull { toValidSuggestion(it.title, it.artist) }
+                .distinctBy { TrackUtils.normalizeTrackKey(it.title, it.artist) }
+        }
+        autoFromHistory
     }
 
     private suspend fun tagPendingHistoryArtists(
@@ -1436,9 +1478,10 @@ object DeezerRecommendationEngine {
         }
         if (defaults != null) return defaults
         return when (stripAccentsLower(q)) {
-            "french pop" -> listOf("chanson francaise", "variete francaise", "pop francaise")
-            "french rap" -> listOf("rap francais", "rap fr", "french rap essentials")
-            else -> listOf(q, "$q essentials", "best $q").distinct()
+            "french pop" -> listOf("chanson francaise classics", "variete francaise essentials", "pop francaise hits")
+            "french rap" -> listOf("rap francais essentials", "rap fr classics", "french rap essentials")
+            "house" -> listOf("house music essentials", "deep house essentials", "tech house essentials")
+            else -> listOf("$q music essentials", "$q essentials", "best $q playlist").distinct()
         }
     }
 
@@ -1523,6 +1566,8 @@ object DeezerRecommendationEngine {
             val wantNorm = normalizeSimple(seed.artist)
             var bestExactId = 0L
             var bestExactFans = -1L
+            var bestNearId = 0L
+            var bestNearFans = -1L
             var bestPartialId = 0L
             var bestPartialFans = -1L
             for (i in 0 until arr.length()) {
@@ -1535,6 +1580,13 @@ object DeezerRecommendationEngine {
                     bestExactId = id
                     bestExactFans = fans
                 } else if (
+                    wantNorm.length >= 5 &&
+                    isWithinOneEdit(wantNorm, name) &&
+                    fans > bestNearFans
+                ) {
+                    bestNearId = id
+                    bestNearFans = fans
+                } else if (
                     wantNorm.length >= 4 &&
                     Regex("\\b${Regex.escape(wantNorm)}\\b").containsMatchIn(name) &&
                     fans > bestPartialFans
@@ -1543,7 +1595,14 @@ object DeezerRecommendationEngine {
                     bestPartialFans = fans
                 }
             }
-            if (bestExactId > 0L) bestExactId else bestPartialId
+            // Corrige les fautes de frappe fréquentes (ex: "Bennet" 399 fans britpop vs "Bennett" 32k fans DJ)
+            when {
+                bestExactId > 0L && bestExactFans < 2_000L && bestNearId > 0L &&
+                    bestNearFans >= 10_000L && bestNearFans >= bestExactFans * 10L -> bestNearId
+                bestExactId > 0L -> bestExactId
+                bestNearId > 0L && bestNearFans >= 1_000L -> bestNearId
+                else -> bestPartialId
+            }
         } catch (_: Exception) {
             0L
         }
@@ -1632,6 +1691,36 @@ object DeezerRecommendationEngine {
         return true
     }
 
+    private fun isWithinOneEdit(a: String, b: String): Boolean {
+        if (a == b) return true
+        val diffLen = a.length - b.length
+        if (diffLen < -1 || diffLen > 1) return false
+        var i = 0
+        var j = 0
+        var edits = 0
+        while (i < a.length && j < b.length) {
+            if (a[i] == b[j]) {
+                i++; j++
+            } else {
+                edits++
+                if (edits > 1) return false
+                if (diffLen == 1) i++
+                else if (diffLen == -1) j++
+                else { i++; j++ }
+            }
+        }
+        if (i < a.length || j < b.length) edits++
+        return edits <= 1
+    }
+
+    private fun isQualifiedPlaylistTitle(playlistTitleRaw: String, apiQuery: String): Boolean {
+        val title = stripAccentsLower(playlistTitleRaw)
+        val q = stripAccentsLower(apiQuery)
+        if (title == q) return false // Évite les playlists perso nommées simplement "house"
+        val qualifiers = listOf("essential", "classic", "selection", "anthem", "best", "music", "deep", "tech", "mix", "vibe", "collection")
+        return qualifiers.any { it in title }
+    }
+
     private fun searchDeezerPlaylists(query: String, apiQuery: String, limit: Int): List<Long> {
         val body = httpGet("$DEEZER_API/search/playlist?q=${enc(query)}&limit=$limit", DEEZER_USER_AGENT)
             ?: return emptyList()
@@ -1639,21 +1728,28 @@ object DeezerRecommendationEngine {
             val root = JSONObject(body)
             if (root.has("error")) return emptyList()
             val arr = root.optJSONArray("data") ?: return emptyList()
-            val verified = mutableListOf<Long>()
-            val fallback = mutableListOf<Long>()
+            val editorial = mutableListOf<Long>()
+            val qualified = mutableListOf<Long>()
+            val relevant = mutableListOf<Long>()
             for (i in 0 until arr.length()) {
                 val obj = arr.optJSONObject(i) ?: continue
                 val id = obj.optLong("id", 0L)
                 val nbTracks = obj.optInt("nb_tracks", 0)
                 val title = obj.optString("title")
-                if (id <= 0L || nbTracks < 10) continue
-                if (isPlaylistTitleRelevant(title, apiQuery)) {
-                    verified.add(id)
-                } else {
-                    fallback.add(id)
+                val owner = stripAccentsLower(obj.optJSONObject("user")?.optString("name").orEmpty())
+                if (id <= 0L || nbTracks < 20) continue
+                if (!isPlaylistTitleRelevant(title, apiQuery)) continue
+                when {
+                    owner.startsWith("deezer") -> editorial.add(id)
+                    isQualifiedPlaylistTitle(title, apiQuery) -> qualified.add(id)
+                    else -> relevant.add(id)
                 }
             }
-            if (verified.isNotEmpty()) verified else fallback.take(1)
+            when {
+                editorial.isNotEmpty() -> editorial
+                qualified.isNotEmpty() -> qualified
+                else -> relevant
+            }
         } catch (_: Exception) {
             emptyList()
         }
@@ -1756,22 +1852,14 @@ object DeezerRecommendationEngine {
         return 0L
     }
 
-    private fun fetchDeezerGenreArtists(genreId: Long): List<Long> {
-        val body = httpGet("$DEEZER_API/genre/$genreId/artists", DEEZER_USER_AGENT)
+    /**
+     * Récupère les titres phares d'un genre racine via /chart/{genreId}/tracks.
+     * Remplace l'ancien /genre/{id}/artists qui est cassé côté Deezer (renvoie le Top pop mondial).
+     */
+    private fun fetchDeezerGenreChartTracks(genreId: Long, limit: Int): List<Pair<String, String>> {
+        val body = httpGet("$DEEZER_API/chart/$genreId/tracks?limit=$limit", DEEZER_USER_AGENT)
             ?: return emptyList()
-        return try {
-            val root = JSONObject(body)
-            if (root.has("error")) return emptyList()
-            val arr = root.optJSONArray("data") ?: return emptyList()
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val id = arr.optJSONObject(i)?.optLong("id", 0L) ?: 0L
-                    if (id > 0L) add(id)
-                }
-            }
-        } catch (_: Exception) {
-            emptyList()
-        }
+        return parseDeezerTrackList(body)
     }
 
     private fun parseDeezerTrackList(body: String): List<Pair<String, String>> {

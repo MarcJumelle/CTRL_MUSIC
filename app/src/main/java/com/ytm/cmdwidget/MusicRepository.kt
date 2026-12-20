@@ -21,6 +21,9 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOn
@@ -133,6 +136,13 @@ object MusicRepository {
     private val KEY_RECENT_SLOT_IDS = stringPreferencesKey("recent_slot_ids")
 
     private val ioMutex = Mutex()
+    private val _progressTickMs = MutableStateFlow(0L)
+    /** Horodatage en mémoire émis pendant la lecture pour forcer le rafraîchissement visuel de la barre du widget sans écrire sur disque. */
+    val progressTickMs: StateFlow<Long> = _progressTickMs.asStateFlow()
+
+    fun emitProgressTick() {
+        _progressTickMs.value = System.currentTimeMillis()
+    }
     private val coverMemoryCache = LruCache<String, Bitmap>(24)
 
     private data class RawWidgetPrefs(
@@ -167,7 +177,7 @@ object MusicRepository {
 
     private fun stylePoolCacheFile(context: Context, style: String): File {
         val safeName = style.lowercase(Locale.ROOT).replace(Regex("[^a-z0-9]"), "_")
-        return File(context.cacheDir, "pool_v2_$safeName.json")
+        return File(context.cacheDir, "pool_v3_$safeName.json")
     }
 
     private fun styleLastSlotsFile(context: Context, style: String): File {
@@ -885,13 +895,19 @@ object MusicRepository {
                     hasLegacyRssPool ||
                     (System.currentTimeMillis() - poolFile.lastModified() > POOL_MAX_AGE_MS)
 
-                val immediateSlots = when {
-                    cachedSlots.size == TrackConstants.SLOTS_COUNT && !hasLegacyRssPool -> cachedSlots
-                    pool.isNotEmpty() -> DeezerRecommendationEngine.selectDiverseSuggestions(
-                        pool, liked, disliked, recentIds
-                    ).ifEmpty { TrackConstants.fallbackTracksFor(newStyle) }
-                    else -> TrackConstants.fallbackTracksFor(newStyle)
-                }
+                val immediateSlots = ensureBackupInspirationIncluded(
+                    ctx = ctx,
+                    style = newStyle,
+                    selected = when {
+                        cachedSlots.size == TrackConstants.SLOTS_COUNT && !hasLegacyRssPool -> cachedSlots
+                        pool.isNotEmpty() -> DeezerRecommendationEngine.selectDiverseSuggestions(
+                            pool, liked, disliked, recentIds
+                        ).ifEmpty { TrackConstants.fallbackTracksFor(newStyle) }
+                        else -> TrackConstants.fallbackTracksFor(newStyle)
+                    },
+                    disliked = disliked,
+                    excludeVideoIds = recentIds
+                )
 
                 val missingArt = immediateSlots.any { !artCacheFile(ctx, it.videoId).exists() }
                 val missingYtId = isOnline(ctx) && immediateSlots.any {
@@ -997,7 +1013,7 @@ object MusicRepository {
             emptySet()
         }
 
-        val selected = if (forceNetwork || hasLegacyRssPool || currentlyShownIds.size < TrackConstants.SLOTS_COUNT) {
+        val baseSelected = if (forceNetwork || hasLegacyRssPool || currentlyShownIds.size < TrackConstants.SLOTS_COUNT) {
             DeezerRecommendationEngine.selectDiverseSuggestions(
                 pool = sourcePool,
                 likedKeys = liked,
@@ -1024,6 +1040,13 @@ object MusicRepository {
                     .ifEmpty { TrackConstants.fallbackTracksFor(style) }
             }
         }
+        val selected = ensureBackupInspirationIncluded(
+            ctx = ctx,
+            style = style,
+            selected = baseSelected,
+            disliked = disliked,
+            excludeVideoIds = excludeSet
+        )
 
         coroutineScope {
             selected.map { track ->
@@ -1064,6 +1087,39 @@ object MusicRepository {
                 editPrefs[KEY_IS_REFRESHING] = false
                 editPrefs.remove(KEY_RADIO_SEED_LABEL)
             }
+        }
+    }
+
+    /**
+     * Garantit qu'au moins 1 Inspiration du genre [style] figure parmi les 4 pochettes
+     * (en dernier slot si absente) afin d'avoir toujours un titre sûr à lancer.
+     */
+    private suspend fun ensureBackupInspirationIncluded(
+        ctx: Context,
+        style: String,
+        selected: List<TrackSuggestion>,
+        disliked: Set<String>,
+        excludeVideoIds: Set<String>
+    ): List<TrackSuggestion> {
+        val candidates = DeezerRecommendationEngine.getBackupInspirationsForStyle(ctx, style, disliked)
+        if (candidates.isEmpty()) return selected
+
+        val candidateKeys = candidates.map { TrackUtils.normalizeTrackKey(it.title, it.artist) }.toSet()
+        val candidateIds = candidates.map { it.videoId }.toSet()
+        val alreadyHasOne = selected.any { track ->
+            track.videoId in candidateIds ||
+                TrackUtils.normalizeTrackKey(track.title, track.artist) in candidateKeys
+        }
+        if (alreadyHasOne) return selected
+
+        val fresh = candidates.filter { it.videoId !in excludeVideoIds }
+        val pool = if (fresh.isNotEmpty()) fresh else candidates
+        val backup = pool.random()
+
+        return if (selected.size >= TrackConstants.SLOTS_COUNT) {
+            selected.take(TrackConstants.SLOTS_COUNT - 1) + backup
+        } else {
+            selected + backup
         }
     }
 

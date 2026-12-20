@@ -540,31 +540,76 @@ object WidgetConfigStore {
 
         if (fromChart.isNotEmpty()) return@withContext fromChart
 
-        val searchLimit = (limit * 7).coerceIn(15, 25)
-        val ranked = fetchRankedDeezerTracks(style.apiQuery, searchLimit, order = "RANKING")
-            .ifEmpty { fetchRankedDeezerTracks(style.apiQuery, searchLimit, order = null) }
-            .sortedByDescending { it.first }
-            .map { (_, t) ->
-                SeedTrack(
-                    key = buildSeedKey(t.title, t.artist),
-                    title = t.title,
-                    artist = t.artist,
-                    deezerArtistId = t.deezerArtistId,
-                    coverUrl = t.coverUrl,
-                    styleId = style.id
-                )
-            }
-        if (ranked.isNotEmpty()) {
-            return@withContext pickDiverseTopSeeds(ranked, limit)
-        }
+        // Pour les sous-genres (house, techno, synthwave, lo-fi…), /search/track?q=house cherche
+        // le mot dans les TITRES de chansons ("Housewife", "House of Memories"). On passe donc
+        // par une playlist qualifiée ("house music essentials") avant tout repli.
+        val fromPlaylist = fetchSeedsFromQualifiedPlaylist(style.apiQuery, style.id, limit)
+        if (fromPlaylist.isNotEmpty()) return@withContext fromPlaylist
 
-        // Dernier repli si la requête spécifique ne donne rien : chart parent si disponible
+        // Repli sur le chart parent filtré par genre si disponible
         val fallbackGenre = resolveGenreForQuery(normQuery, genres)
         if (fallbackGenre != null) {
-            fetchTopTracksForGenre(fallbackGenre.id, style.id, limit)
-        } else {
-            emptyList()
+            val chartFallback = fetchTopTracksForGenre(fallbackGenre.id, style.id, limit)
+            if (chartFallback.isNotEmpty()) return@withContext chartFallback
         }
+
+        emptyList()
+    }
+
+    private fun fetchSeedsFromQualifiedPlaylist(
+        apiQuery: String,
+        styleId: String,
+        limit: Int
+    ): List<SeedTrack> {
+        val q = apiQuery.trim()
+        val normQ = normalizeForMatch(q)
+        if (normQ.isBlank()) return emptyList()
+        val queries = when (normQ) {
+            "french pop" -> listOf("chanson francaise classics", "variete francaise essentials")
+            "french rap", "rap francais" -> listOf("rap francais essentials", "french rap essentials")
+            "house" -> listOf("house music essentials", "deep house essentials")
+            else -> listOf("$q music essentials", "$q essentials", "best $q playlist")
+        }
+        val tokens = normQ.split(" ").filter { it.length >= 2 }
+        val blocked = listOf("tiktok", "top 50", "top 100", "pop hits", "rap hits", "rnb", "r&b")
+
+        for (searchQ in queries) {
+            val encoded = URLEncoder.encode(searchQ, "UTF-8")
+            val json = httpGetString("https://api.deezer.com/search/playlist?q=$encoded&limit=8")
+                ?: continue
+            val playlistId = runCatching {
+                val arr = JSONObject(json).optJSONArray("data") ?: return@runCatching 0L
+                var bestId = 0L
+                var bestScore = -1
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    val id = obj.optLong("id", 0L)
+                    val nb = obj.optInt("nb_tracks", 0)
+                    val title = normalizeForMatch(obj.optString("title"))
+                    val owner = normalizeForMatch(obj.optJSONObject("user")?.optString("name").orEmpty())
+                    if (id <= 0L || nb < 20 || title == normQ) continue
+                    if (tokens.any { tok -> !Regex("\\b${Regex.escape(tok)}\\b").containsMatchIn(title) }) continue
+                    if (blocked.any { bad -> bad in title && bad !in normQ }) continue
+                    var score = 0
+                    if (owner.startsWith("deezer")) score += 4
+                    if ("essential" in title || "classic" in title || "selection" in title) score += 2
+                    if ("music" in title || "mix" in title) score += 1
+                    if (score > bestScore) {
+                        bestScore = score
+                        bestId = id
+                    }
+                }
+                bestId
+            }.getOrDefault(0L)
+
+            if (playlistId > 0L) {
+                val tracksJson = httpGetString("https://api.deezer.com/playlist/$playlistId/tracks?limit=25")
+                    ?: continue
+                val parsed = parseTrackArray(tracksJson, styleId)
+                if (parsed.isNotEmpty()) return pickDiverseTopSeeds(parsed, limit)
+            }
+        }
+        return emptyList()
     }
 
     suspend fun populateDefaultSeedsForMissingStyles(

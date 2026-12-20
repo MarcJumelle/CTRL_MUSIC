@@ -1,7 +1,10 @@
 package com.ytm.cmdwidget
 
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.MediaMetadata
@@ -9,15 +12,21 @@ import android.media.session.MediaController
 import android.media.session.MediaSessionManager
 import android.media.session.PlaybackState
 import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import androidx.glance.appwidget.updateAll
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
 /**
@@ -31,12 +40,31 @@ class MusicListenerService : NotificationListenerService() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var mediaSessionManager: MediaSessionManager? = null
     private var activeController: MediaController? = null
+    private var progressTickerJob: Job? = null
+    private var screenOnReceiverRegistered = false
+
+    private val screenOnReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action != Intent.ACTION_SCREEN_ON) return
+            val ctrl = activeController ?: getActivePlayerController(applicationContext)
+            if (ctrl != null) attachController(ctrl)
+            updateTickerForController(ctrl)
+            if (ctrl != null && isActivelyPlaying(runCatching { ctrl.playbackState?.state }.getOrNull())) {
+                serviceScope.launch {
+                    syncFromControllerSuspend(applicationContext, ctrl)
+                    MusicRepository.emitProgressTick()
+                    YtmGlanceWidget().updateAll(applicationContext)
+                }
+            }
+        }
+    }
 
     private val sessionsChangedListener =
         MediaSessionManager.OnActiveSessionsChangedListener { controllers ->
             val config = WidgetConfigStore.get(applicationContext)
             val best = pickBestController(controllers, config)
             attachController(best)
+            updateTickerForController(best)
             serviceScope.launch {
                 syncFromControllerSuspend(applicationContext, best)
             }
@@ -44,23 +72,30 @@ class MusicListenerService : NotificationListenerService() {
 
     private val controllerCallback = object : MediaController.Callback() {
         override fun onMetadataChanged(metadata: MediaMetadata?) {
+            updateTickerForController(activeController)
             serviceScope.launch {
                 syncFromControllerSuspend(applicationContext, activeController)
+                MusicRepository.emitProgressTick()
             }
         }
 
         override fun onPlaybackStateChanged(state: PlaybackState?) {
+            updateTickerForController(activeController)
             serviceScope.launch {
                 syncFromControllerSuspend(applicationContext, activeController)
+                MusicRepository.emitProgressTick()
+                YtmGlanceWidget().updateAll(applicationContext)
             }
         }
 
         override fun onSessionDestroyed() {
             val fallback = getActivePlayerController(applicationContext)
             attachController(fallback)
+            updateTickerForController(fallback)
             serviceScope.launch {
                 if (fallback == null) {
                     MusicRepository.updatePlayingFlag(applicationContext, false)
+                    MusicRepository.emitProgressTick()
                     YtmGlanceWidget().updateAll(applicationContext)
                 } else {
                     syncFromControllerSuspend(applicationContext, fallback)
@@ -72,6 +107,16 @@ class MusicListenerService : NotificationListenerService() {
     override fun onListenerConnected() {
         super.onListenerConnected()
         try {
+            if (!screenOnReceiverRegistered) {
+                val filter = IntentFilter(Intent.ACTION_SCREEN_ON)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    registerReceiver(screenOnReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+                } else {
+                    @Suppress("DEPRECATION")
+                    registerReceiver(screenOnReceiver, filter)
+                }
+                screenOnReceiverRegistered = true
+            }
             val manager = getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
             mediaSessionManager = manager
             val component = ComponentName(this, MusicListenerService::class.java)
@@ -79,6 +124,7 @@ class MusicListenerService : NotificationListenerService() {
             val config = WidgetConfigStore.get(applicationContext)
             val best = pickBestController(manager.getActiveSessions(component), config)
             attachController(best)
+            updateTickerForController(best)
             serviceScope.launch {
                 syncFromControllerSuspend(applicationContext, best)
             }
@@ -101,6 +147,7 @@ class MusicListenerService : NotificationListenerService() {
         if (!config.isPackageAllowed(sbn?.packageName)) return
         val best = getActivePlayerController(applicationContext)
         attachController(best)
+        updateTickerForController(best)
         serviceScope.launch {
             syncFromControllerSuspend(applicationContext, best)
         }
@@ -112,7 +159,9 @@ class MusicListenerService : NotificationListenerService() {
         serviceScope.launch {
             val controller = getActivePlayerController(applicationContext)
             if (!isPlayingOrTransitioning(controller?.playbackState?.state)) {
+                stopProgressTicker()
                 MusicRepository.updatePlayingFlag(applicationContext, false)
+                MusicRepository.emitProgressTick()
                 YtmGlanceWidget().updateAll(applicationContext)
             }
         }
@@ -129,8 +178,47 @@ class MusicListenerService : NotificationListenerService() {
         } catch (_: Exception) { }
     }
 
+    private fun updateTickerForController(controller: MediaController?) {
+        val playing = isActivelyPlaying(runCatching { controller?.playbackState?.state }.getOrNull())
+        if (playing && controller != null) {
+            startProgressTicker()
+        } else {
+            stopProgressTicker()
+        }
+    }
+
+    private fun startProgressTicker() {
+        if (progressTickerJob?.isActive == true) return
+        progressTickerJob = serviceScope.launch {
+            val pm = getSystemService(Context.POWER_SERVICE) as? PowerManager
+            while (isActive) {
+                delay(PROGRESS_TICK_MS)
+                val ctrl = activeController ?: break
+                val playing = isActivelyPlaying(runCatching { ctrl.playbackState?.state }.getOrNull())
+                if (!playing) break
+                // Rafraîchit la barre uniquement écran allumé pour préserver la batterie
+                if (pm?.isInteractive != false) {
+                    syncFromControllerSuspend(applicationContext, ctrl)
+                    MusicRepository.emitProgressTick()
+                    YtmGlanceWidget().updateAll(applicationContext)
+                }
+            }
+            progressTickerJob = null
+        }
+    }
+
+    private fun stopProgressTicker() {
+        progressTickerJob?.cancel()
+        progressTickerJob = null
+    }
+
     private fun detachListeners() {
+        stopProgressTicker()
         attachController(null)
+        if (screenOnReceiverRegistered) {
+            runCatching { unregisterReceiver(screenOnReceiver) }
+            screenOnReceiverRegistered = false
+        }
         try {
             mediaSessionManager?.removeOnActiveSessionsChangedListener(sessionsChangedListener)
         } catch (_: Exception) { }
@@ -138,6 +226,8 @@ class MusicListenerService : NotificationListenerService() {
     }
 
     companion object {
+        private const val PROGRESS_TICK_MS = 5_000L
+
         private fun scoreController(controller: MediaController): Int {
             val pbState = runCatching { controller.playbackState }.getOrNull()
             val stateScore = when (pbState?.state) {
@@ -260,7 +350,16 @@ class MusicListenerService : NotificationListenerService() {
             val durationMs = runCatching { meta.getLong(MediaMetadata.METADATA_KEY_DURATION) }
                 .getOrDefault(0L)
                 .coerceAtLeast(0L)
-            val positionMs = (pbState?.position ?: 0L).coerceAtLeast(0L)
+            val rawPos = (pbState?.position ?: 0L).coerceAtLeast(0L)
+            val lastUpdateRealtime = pbState?.lastPositionUpdateTime ?: 0L
+            val speed = pbState?.playbackSpeed?.takeIf { it > 0f } ?: 1f
+            val positionMs = if (playing && lastUpdateRealtime > 0L) {
+                val delta = (SystemClock.elapsedRealtime() - lastUpdateRealtime).coerceAtLeast(0L)
+                val est = rawPos + (delta * speed).toLong()
+                if (durationMs > 0L) est.coerceIn(0L, durationMs) else est
+            } else {
+                if (durationMs > 0L) rawPos.coerceIn(0L, durationMs) else rawPos
+            }
             val sourcePackage = controller.packageName ?: TrackConstants.YTM_PACKAGE
 
             val normKey = TrackUtils.normalizeTrackKey(title, artist)
