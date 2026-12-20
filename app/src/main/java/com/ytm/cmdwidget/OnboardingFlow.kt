@@ -3,6 +3,8 @@ package com.ytm.cmdwidget
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
@@ -52,10 +54,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-/** Persiste dans SharedPreferences si le guide de démarrage initial a déjà été terminé. */
+/**
+ * Persiste dans SharedPreferences l'état du guide de démarrage initial
+ * ainsi que la proposition unique du guide utilisateur lors d'une nouvelle installation.
+ */
 object OnboardingPrefs {
     private const val PREFS = "ytm_cmd_onboarding"
     private const val KEY_DONE = "done"
+    private const val KEY_GUIDE_PROMPTED_INSTALL_TIME = "guide_prompted_install_time"
 
     fun isDone(context: Context): Boolean =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_DONE, false)
@@ -64,6 +70,39 @@ object OnboardingPrefs {
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
             .edit()
             .putBoolean(KEY_DONE, done)
+            .apply()
+    }
+
+    private fun readPackageInfo(context: Context): PackageInfo? = runCatching {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            context.packageManager.getPackageInfo(
+                context.packageName,
+                PackageManager.PackageInfoFlags.of(0L)
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            context.packageManager.getPackageInfo(context.packageName, 0)
+        }
+    }.getOrNull()
+
+    /**
+     * Retourne `true` uniquement lorsqu'il s'agit d'une nouvelle installation
+     * (et non d'une mise à jour par-dessus une version existante).
+     */
+    fun shouldPromptUserGuide(context: Context): Boolean {
+        val info = readPackageInfo(context) ?: return false
+        val isFreshInstall = info.firstInstallTime == info.lastUpdateTime
+        if (!isFreshInstall) return false
+        val promptedFor = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .getLong(KEY_GUIDE_PROMPTED_INSTALL_TIME, -1L)
+        return promptedFor != info.firstInstallTime
+    }
+
+    fun markUserGuidePrompted(context: Context) {
+        val installTime = readPackageInfo(context)?.firstInstallTime ?: return
+        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            .edit()
+            .putLong(KEY_GUIDE_PROMPTED_INSTALL_TIME, installTime)
             .apply()
     }
 }
@@ -151,7 +190,8 @@ internal fun OnboardingScreen(
     savedConfig: WidgetConfig,
     palette: CmdPalette,
     onFinished: () -> Unit,
-    onRestoreBackup: () -> Unit = {}
+    onRestoreBackup: () -> Unit = {},
+    onOpenUserGuide: () -> Unit = {}
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -306,13 +346,23 @@ internal fun OnboardingScreen(
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         CmdText(
-                            text = "● CONFIGURATION · ÉTAPE $stepNumber / 4",
+                            text = "● ÉTAPE $stepNumber / 4",
                             color = palette.cmdGreenText,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     Spacer(modifier = Modifier.weight(1f))
+                    CmdPillButton(
+                        text = "COMMENT ÇA MARCHE",
+                        bg = palette.pill,
+                        fg = palette.cmdGreenText,
+                        height = 28.dp,
+                        horizontalPadding = 8.dp,
+                        fontSize = 8.sp,
+                        onClick = onOpenUserGuide
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
                     CmdPillButton(
                         text = "PASSER",
                         bg = palette.pill,
@@ -812,42 +862,77 @@ internal fun OnboardingScreen(
                     CmdCard(palette = palette) {
                         CmdText(text = "4. AJOUTER LE WIDGET", color = palette.cmdGreenText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(4.dp))
-                        CmdText(
-                            text = if (canPin) {
-                                "Épinglez directement le widget sur votre écran d'accueil. Ensuite, lancez YT Music une première fois : les clics suivants piloteront la session en arrière-plan lorsque YT Music l'autorise."
-                            } else {
-                                "Appui long sur votre écran d'accueil → Widgets → CTRL_MUSIC pour placer le widget."
-                            },
-                            color = palette.textMuted,
-                            fontSize = 9.sp,
-                            maxLines = 4
-                        )
-
-                        Spacer(modifier = Modifier.height(10.dp))
-                        if (canPin) {
+                        if (!listenerEnabled) {
+                            CmdText(
+                                text = "● ACCÈS AUX NOTIFICATIONS REQUIS",
+                                color = palette.danger,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            CmdText(
+                                text = "L'ajout du widget est bloqué tant que l'accès aux notifications n'est pas activé.",
+                                color = palette.textMuted,
+                                fontSize = 9.sp,
+                                maxLines = 3
+                            )
+                            Spacer(modifier = Modifier.height(10.dp))
                             CmdPillButton(
-                                text = "+ ÉPINGLER LE WIDGET SUR L'ACCUEIL",
+                                text = "ACTIVER DANS LES RÉGLAGES",
                                 bg = palette.cmdGreen,
                                 fg = Color.Black,
                                 modifier = Modifier.fillMaxWidth(),
                                 height = 38.dp,
                                 fontSize = 10.sp,
                                 onClick = {
-                                    scope.launch {
-                                        val ok = runCatching {
-                                            GlanceAppWidgetManager(context).requestPinGlanceAppWidget(
-                                                receiver = YtmWidgetReceiver::class.java,
-                                                preview = YtmGlanceWidget()
-                                            )
-                                        }.getOrDefault(false)
-                                        pinFeedback = if (ok) {
-                                            "Demande envoyée au launcher."
-                                        } else {
-                                            "Non supporté par ce launcher : ajoutez le widget via un appui long sur l'accueil."
-                                        }
+                                    runCatching {
+                                        context.startActivity(Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS))
                                     }
                                 }
                             )
+                        } else {
+                            CmdText(
+                                text = if (canPin) {
+                                    "Épinglez directement le widget sur votre écran d'accueil. Ensuite, lancez YT Music une première fois : les clics suivants piloteront la session en arrière-plan lorsque YT Music l'autorise."
+                                } else {
+                                    "Appui long sur votre écran d'accueil → Widgets → CTRL_MUSIC pour placer le widget."
+                                },
+                                color = palette.textMuted,
+                                fontSize = 9.sp,
+                                maxLines = 4
+                            )
+
+                            Spacer(modifier = Modifier.height(10.dp))
+                            if (canPin) {
+                                CmdPillButton(
+                                    text = "+ ÉPINGLER LE WIDGET SUR L'ACCUEIL",
+                                    bg = palette.cmdGreen,
+                                    fg = Color.Black,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    height = 38.dp,
+                                    fontSize = 10.sp,
+                                    onClick = {
+                                        if (!isNotificationListenerEnabled(context)) {
+                                            listenerEnabled = false
+                                            pinFeedback = "Accès aux notifications requis avant d'ajouter le widget."
+                                            return@CmdPillButton
+                                        }
+                                        scope.launch {
+                                            val ok = runCatching {
+                                                GlanceAppWidgetManager(context).requestPinGlanceAppWidget(
+                                                    receiver = YtmWidgetReceiver::class.java,
+                                                    preview = YtmGlanceWidget()
+                                                )
+                                            }.getOrDefault(false)
+                                            pinFeedback = if (ok) {
+                                                "Demande envoyée au launcher."
+                                            } else {
+                                                "Non supporté par ce launcher : ajoutez le widget via un appui long sur l'accueil."
+                                            }
+                                        }
+                                    }
+                                )
+                            }
                         }
 
                         if (pinFeedback != null) {

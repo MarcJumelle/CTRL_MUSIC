@@ -409,7 +409,7 @@ export default function App() {
               }}
             >
               <BookOpen className="w-3.5 h-3.5" />
-              <span>doc utilisateur</span>
+              <span>Comment ça marche</span>
             </button>
           </div>
         </header>
@@ -874,13 +874,13 @@ export default function App() {
         <div
           role="dialog"
           aria-modal="true"
-          aria-label="doc utilisateur"
+          aria-label="Comment ça marche"
           className="fixed inset-0 z-50 flex flex-col bg-black/95"
         >
           <div className="flex items-center justify-between gap-4 px-5 py-3 border-b border-[#2E2E2E] bg-[#0C0E10] shrink-0">
             <div className="flex items-center gap-2.5 min-w-0">
               <BookOpen className="w-4 h-4 shrink-0" style={{ color: theme.accentText }} />
-              <span className="text-sm font-semibold truncate">doc utilisateur</span>
+              <span className="text-sm font-semibold truncate">Comment ça marche</span>
             </div>
             <button
               type="button"
@@ -894,7 +894,7 @@ export default function App() {
           <iframe
             srcDoc={userGuideHtml}
             sandbox="allow-scripts"
-            title="doc utilisateur CTRL_MUSIC"
+            title="Comment ça marche — CTRL_MUSIC"
             className="w-full flex-1 border-0 bg-[#0C0E10]"
           />
         </div>

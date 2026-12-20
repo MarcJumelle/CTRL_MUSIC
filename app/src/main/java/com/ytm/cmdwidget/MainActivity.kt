@@ -136,6 +136,9 @@ internal data class CmdPalette(
 )
 
 private suspend fun pinCtrlMusicWidget(context: Context): String {
+    if (!isNotificationListenerEnabled(context)) {
+        return "Active d'abord l'accès aux notifications (onglet SYST.) avant d'ajouter le widget."
+    }
     val supported = runCatching {
         AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported
     }.getOrDefault(false)
@@ -202,6 +205,8 @@ private fun CmdConfigApp() {
     var nowTitle by remember { mutableStateOf("") }
     var nowArtist by remember { mutableStateOf("") }
     var showOnboarding by remember { mutableStateOf(!OnboardingPrefs.isDone(context)) }
+    var showUserGuide by remember { mutableStateOf(false) }
+    var showUserGuidePrompt by remember { mutableStateOf(OnboardingPrefs.shouldPromptUserGuide(context)) }
     var backupStatus by remember { mutableStateOf(BackupSyncManager.getStatus(context)) }
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -343,7 +348,8 @@ private fun CmdConfigApp() {
                 importLauncher.launch(
                     arrayOf("application/json", "text/plain", "application/octet-stream")
                 )
-            }
+            },
+            onOpenUserGuide = { showUserGuide = true }
         )
     } else {
         Box(
@@ -381,15 +387,20 @@ private fun CmdConfigApp() {
                         }
                         Spacer(modifier = Modifier.weight(1f))
                         CmdPillButton(
-                            text = "+ WIDGET",
-                            bg = palette.cmdGreen,
-                            fg = Color.Black,
+                            text = if (listenerEnabled) "+ WIDGET" else "WIDGET 🔒",
+                            bg = if (listenerEnabled) palette.cmdGreen else palette.pill,
+                            fg = if (listenerEnabled) Color.Black else palette.textMuted,
                             height = 30.dp,
                             horizontalPadding = 10.dp,
                             fontSize = 9.sp,
                             onClick = {
-                                scope.launch {
-                                    statusMessage = pinCtrlMusicWidget(context)
+                                if (!listenerEnabled) {
+                                    activeTab = ConfigTab.SYSTEM
+                                    statusMessage = "Active d'abord l'accès aux notifications pour ajouter le widget."
+                                } else {
+                                    scope.launch {
+                                        statusMessage = pinCtrlMusicWidget(context)
+                                    }
                                 }
                             }
                         )
@@ -419,11 +430,27 @@ private fun CmdConfigApp() {
                     )
 
                     Spacer(modifier = Modifier.height(3.dp))
-                    CmdText(
-                        text = "Genres, inspirations & rendu dot-matrix",
-                        color = palette.textMuted,
-                        fontSize = 10.sp
-                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        CmdText(
+                            text = "Genres, inspirations & rendu dot-matrix",
+                            color = palette.textMuted,
+                            fontSize = 10.sp,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        CmdPillButton(
+                            text = "COMMENT ÇA MARCHE",
+                            bg = palette.pill,
+                            fg = palette.cmdGreenText,
+                            height = 24.dp,
+                            horizontalPadding = 8.dp,
+                            fontSize = 8.sp,
+                            onClick = { showUserGuide = true }
+                        )
+                    }
                     Spacer(modifier = Modifier.height(4.dp))
                     CmdDottedLine(palette)
                     Spacer(modifier = Modifier.height(6.dp))
@@ -720,13 +747,36 @@ private fun CmdConfigApp() {
                                 statusMessage = "Configuration réinitialisée par défaut."
                             }
                         },
-                        onOpenOnboarding = { showOnboarding = true }
+                        onOpenOnboarding = { showOnboarding = true },
+                        onOpenUserGuide = { showUserGuide = true }
                     )
                 }
 
                 Spacer(modifier = Modifier.height(10.dp))
             }
         }
+    }
+
+    if (showUserGuidePrompt && !showUserGuide) {
+        UserGuidePromptDialog(
+            palette = palette,
+            onOpenGuide = {
+                OnboardingPrefs.markUserGuidePrompted(context)
+                showUserGuidePrompt = false
+                showUserGuide = true
+            },
+            onDismiss = {
+                OnboardingPrefs.markUserGuidePrompted(context)
+                showUserGuidePrompt = false
+            }
+        )
+    }
+
+    if (showUserGuide) {
+        UserGuideDialog(
+            palette = palette,
+            onDismiss = { showUserGuide = false }
+        )
     }
 }
 
@@ -2222,29 +2272,56 @@ private fun SystemTabContent(
     onExportJson: () -> Unit,
     onImportJson: () -> Unit,
     onResetAll: () -> Unit,
-    onOpenOnboarding: () -> Unit
+    onOpenOnboarding: () -> Unit,
+    onOpenUserGuide: () -> Unit
 ) {
     var confirmReset by remember { mutableStateOf(false) }
 
     CmdCard(palette = palette) {
         CmdText(text = "WIDGET ÉCRAN D'ACCUEIL", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(4.dp))
-        CmdText(
-            text = "Ajoute CTRL_MUSIC sur ton écran d'accueil, puis étire-le vers le bas pour afficher les 4 pochettes de recommandations.",
-            color = palette.textMuted.copy(alpha = 0.8f),
-            fontSize = 9.sp,
-            maxLines = 2
-        )
-        Spacer(modifier = Modifier.height(7.dp))
-        CmdPillButton(
-            text = "+ AJOUTER LE WIDGET SUR L'ACCUEIL",
-            bg = palette.cmdGreen,
-            fg = Color.Black,
-            modifier = Modifier.fillMaxWidth(),
-            height = 36.dp,
-            fontSize = 10.sp,
-            onClick = onPinWidget
-        )
+        if (listenerEnabled) {
+            CmdText(
+                text = "Ajoute CTRL_MUSIC sur ton écran d'accueil, puis étire-le vers le bas pour afficher les 4 pochettes de recommandations.",
+                color = palette.textMuted.copy(alpha = 0.8f),
+                fontSize = 9.sp,
+                maxLines = 2
+            )
+            Spacer(modifier = Modifier.height(7.dp))
+            CmdPillButton(
+                text = "+ AJOUTER LE WIDGET SUR L'ACCUEIL",
+                bg = palette.cmdGreen,
+                fg = Color.Black,
+                modifier = Modifier.fillMaxWidth(),
+                height = 36.dp,
+                fontSize = 10.sp,
+                onClick = onPinWidget
+            )
+        } else {
+            CmdText(
+                text = "● ACCÈS AUX NOTIFICATIONS REQUIS",
+                color = palette.danger,
+                fontSize = 9.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(3.dp))
+            CmdText(
+                text = "L'ajout du widget est bloqué tant que l'accès aux notifications n'est pas accordé.",
+                color = palette.textMuted.copy(alpha = 0.85f),
+                fontSize = 9.sp,
+                maxLines = 2
+            )
+            Spacer(modifier = Modifier.height(7.dp))
+            CmdPillButton(
+                text = "AUTORISER LES NOTIFICATIONS",
+                bg = palette.cmdGreen,
+                fg = Color.Black,
+                modifier = Modifier.fillMaxWidth(),
+                height = 36.dp,
+                fontSize = 10.sp,
+                onClick = onOpenListenerSettings
+            )
+        }
     }
 
     CmdCard(palette = palette) {
@@ -2602,6 +2679,16 @@ private fun SystemTabContent(
             height = 34.dp,
             fontSize = 9.sp,
             onClick = onOpenOnboarding
+        )
+        Spacer(modifier = Modifier.height(6.dp))
+        CmdPillButton(
+            text = "COMMENT ÇA MARCHE (HORS-LIGNE)",
+            bg = palette.cmdGreen,
+            fg = Color.Black,
+            modifier = Modifier.fillMaxWidth(),
+            height = 34.dp,
+            fontSize = 9.sp,
+            onClick = onOpenUserGuide
         )
     }
 }

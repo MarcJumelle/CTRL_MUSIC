@@ -241,9 +241,9 @@ class MusicListenerService : NotificationListenerService() {
                     if (shouldRealSync) {
                         elapsedSinceRealSyncMs = 0L
                         val stillPlaying = isActivelyPlaying(runCatching { ctrl.playbackState?.state }.getOrNull())
+                        // syncFromControllerSuspend appelle déjà updateAll() uniquement si dérive ≥ 1,5 s ou changement d'état/piste
                         syncFromControllerSuspend(applicationContext, ctrl)
                         MusicRepository.emitProgressTick()
-                        YtmGlanceWidget().updateAll(applicationContext)
                         if (!stillPlaying) break
                     } else {
                         MusicRepository.emitProgressTick()
