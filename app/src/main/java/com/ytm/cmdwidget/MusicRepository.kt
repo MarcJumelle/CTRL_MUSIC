@@ -1252,6 +1252,71 @@ object MusicRepository {
             slots.getOrNull(index)
         }
 
+    /**
+     * Charge en lecture seule les suggestions d'un [style] avec leurs pochettes en cache,
+     * sans modifier le style actif du widget. Utilisé par le prototype Android Auto.
+     */
+    suspend fun loadStyleSuggestionsWithArt(
+        context: Context,
+        style: String,
+        maxExtraCached: Int = 4
+    ): List<Pair<TrackSuggestion, Bitmap?>> = withContext(Dispatchers.IO) {
+        val ctx = appContext(context)
+        val prefs = ctx.dataStore.data.first()
+        val disliked = prefs[KEY_DISLIKED_KEYS] ?: emptySet()
+        val activeStyle = prefs[KEY_ACTIVE_STYLE] ?: TrackConstants.DEFAULT_STYLE
+        val activeSlots = if (activeStyle == style) {
+            parseTracksFromJson(prefs[KEY_CURRENT_SLOTS_JSON]).filter { it.style == style }
+        } else {
+            emptyList()
+        }
+        val queuedSets = loadCachedSetsFromDisk(ctx, style)
+        val baseTracks = activeSlots
+            .ifEmpty { loadSavedStyleSlots(ctx, style) }
+            .ifEmpty { queuedSets.firstOrNull().orEmpty() }
+            .ifEmpty { TrackConstants.fallbackTracksFor(style) }
+            .filter { it.videoId !in disliked && TrackUtils.normalizeTrackKey(it.title, it.artist) !in disliked }
+            .take(TrackConstants.SLOTS_COUNT)
+
+        val seenIds = baseTracks.map { it.videoId }.toMutableSet()
+        val extras = if (maxExtraCached > 0) {
+            queuedSets.asSequence()
+                .flatten()
+                .filter {
+                    it.videoId !in seenIds &&
+                        it.videoId !in disliked &&
+                        TrackUtils.normalizeTrackKey(it.title, it.artist) !in disliked
+                }
+                .onEach { seenIds.add(it.videoId) }
+                .take(maxExtraCached)
+                .toList()
+        } else {
+            emptyList()
+        }
+
+        (baseTracks + extras).map { track ->
+            track to loadCachedCover(ctx, track.videoId)
+        }
+    }
+
+    /** Retrouve un morceau par [videoId] dans les slots, les 5 sets préchargés ou le pool d'un [style]. */
+    suspend fun findTrackAcrossStyle(
+        context: Context,
+        style: String,
+        videoId: String
+    ): TrackSuggestion? = withContext(Dispatchers.IO) {
+        val ctx = appContext(context)
+        val prefs = ctx.dataStore.data.first()
+        val candidates = buildList {
+            addAll(parseTracksFromJson(prefs[KEY_CURRENT_SLOTS_JSON]))
+            addAll(loadSavedStyleSlots(ctx, style))
+            loadCachedSetsFromDisk(ctx, style).forEach { addAll(it) }
+            addAll(loadPoolFromDisk(ctx, style))
+            addAll(TrackConstants.fallbackTracksFor(style))
+        }
+        candidates.firstOrNull { it.videoId == videoId }
+    }
+
     suspend fun refreshSuggestionsAndCovers(
         context: Context,
         style: String,

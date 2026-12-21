@@ -56,6 +56,24 @@
             </intent-filter>
         </service>
 
+        <!-- Déclaration Android Auto (profil média) -->
+        <meta-data
+            android:name="com.google.android.gms.car.application"
+            android:resource="@xml/automotive_app_desc" />
+        <meta-data
+            android:name="com.google.android.gms.car.notification.SmallIcon"
+            android:resource="@drawable/ic_qs_ctrl_music" />
+
+        <!-- Service média pour le prototype Android Auto -->
+        <service
+            android:name=".CtrlMusicAutoService"
+            android:exported="true"
+            android:label="@string/app_name">
+            <intent-filter>
+                <action android:name="android.media.browse.MediaBrowserService" />
+            </intent-filter>
+        </service>
+
         <!-- Déclaration du Widget sur l'écran d'accueil -->
         <receiver
             android:name=".YtmWidgetReceiver"

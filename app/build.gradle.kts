@@ -83,6 +83,9 @@ dependencies {
     // Jetpack Glance pour le widget Android natif
     implementation("androidx.glance:glance-appwidget:1.1.0")
 
+    // Service média pour le prototype Android Auto (MediaBrowserServiceCompat + MediaSessionCompat)
+    implementation("androidx.media:media:1.7.0")
+
     // Tâches réseau fiables en arrière-plan
     implementation("androidx.work:work-runtime-ktx:2.9.0")
 
