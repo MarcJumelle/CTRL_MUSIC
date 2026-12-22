@@ -322,12 +322,18 @@ class MusicListenerService : NotificationListenerService() {
                 .maxByOrNull { scoreController(it) }
         }
 
-        fun pickBestYtmController(controllers: List<MediaController>?): MediaController? {
+        fun pickBestControllerForPackage(
+            controllers: List<MediaController>?,
+            packageName: String
+        ): MediaController? {
             if (controllers.isNullOrEmpty()) return null
             return controllers
-                .filter { it.packageName == TrackConstants.YTM_PACKAGE }
+                .filter { it.packageName == packageName }
                 .maxByOrNull { scoreController(it) }
         }
+
+        fun pickBestYtmController(controllers: List<MediaController>?): MediaController? =
+            pickBestControllerForPackage(controllers, TrackConstants.YTM_PACKAGE)
 
         fun getActivePlayerController(context: Context): MediaController? {
             return try {
@@ -340,15 +346,18 @@ class MusicListenerService : NotificationListenerService() {
             }
         }
 
-        fun getYtmController(context: Context): MediaController? {
+        fun getControllerForPackage(context: Context, packageName: String): MediaController? {
             return try {
                 val manager = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as MediaSessionManager
                 val component = ComponentName(context, MusicListenerService::class.java)
-                pickBestYtmController(manager.getActiveSessions(component))
+                pickBestControllerForPackage(manager.getActiveSessions(component), packageName)
             } catch (_: Exception) {
                 null
             }
         }
+
+        fun getYtmController(context: Context): MediaController? =
+            getControllerForPackage(context, TrackConstants.YTM_PACKAGE)
 
         fun isActivelyPlaying(state: Int?): Boolean =
             state == PlaybackState.STATE_PLAYING || state == PlaybackState.STATE_BUFFERING

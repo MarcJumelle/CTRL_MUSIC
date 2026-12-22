@@ -715,15 +715,28 @@ private fun CmdConfigApp() {
                         onUpdatePlayerSource = { mode, allowed, msg ->
                             scope.launch {
                                 withContext(Dispatchers.IO) {
+                                    val draft = savedConfig.copy(playerMode = mode, allowedPackages = allowed)
+                                    val nextLaunch = draft.effectiveLaunchPackage()
                                     WidgetConfigStore.save(
                                         context,
-                                        savedConfig.copy(playerMode = mode, allowedPackages = allowed)
+                                        draft.copy(preferredLaunchPackage = nextLaunch)
                                     )
+                                    MusicRepository.closeServicePicker()
                                     MusicListenerService.syncWithActiveMediaSessionSuspend(context)
                                     YtmGlanceWidget().updateAll(context)
                                 }
                                 reloadNowPlaying()
                                 statusMessage = msg
+                            }
+                        },
+                        onSelectLaunchPackage = { pkg, label ->
+                            scope.launch {
+                                withContext(Dispatchers.IO) {
+                                    WidgetConfigStore.setPreferredLaunchPackage(context, pkg)
+                                    MusicRepository.closeServicePicker()
+                                    YtmGlanceWidget().updateAll(context)
+                                }
+                                statusMessage = "Lecture des recommandations sur $label."
                             }
                         },
                         onReschedulePeriodic = {
@@ -2290,6 +2303,7 @@ private fun SystemTabContent(
     onRestoreBackupFolder: () -> Unit,
     onClearBackupFolder: () -> Unit,
     onUpdatePlayerSource: (PlayerSourceMode, Set<String>, String) -> Unit,
+    onSelectLaunchPackage: (String, String) -> Unit,
     onReschedulePeriodic: () -> Unit,
     onToggleAccents: (Boolean) -> Unit,
     onPinWidget: () -> Unit,
@@ -2425,7 +2439,7 @@ private fun SystemTabContent(
         CmdText(text = "SERVICES DE STREAMING", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(4.dp))
         CmdText(
-            text = "Choisis quel(s) service(s) de streaming le widget affiche et contrôle (lecteurs locaux exclus). Les pochettes de suggestions restent lancées dans YouTube Music.",
+            text = "Choisis quel(s) service(s) le widget affiche, contrôle et utilise pour lancer les lectures (modifiable aussi depuis l'en-tête du widget).",
             color = palette.textMuted.copy(alpha = 0.8f),
             fontSize = 9.sp,
             maxLines = 3
@@ -2479,6 +2493,39 @@ private fun SystemTabContent(
                                     "Lecteurs actifs mis à jour (${next.size})."
                                 )
                             }
+                        )
+                    }
+                }
+            }
+        }
+        val targetPlayers = savedConfig.availableTargetPlayers()
+        if (targetPlayers.size > 1) {
+            val activeLaunchPkg = savedConfig.effectiveLaunchPackage()
+            Spacer(modifier = Modifier.height(8.dp))
+            CmdText(
+                text = "LANCEMENT PAR DÉFAUT (SWITCHABLE DANS LE WIDGET)",
+                color = palette.textMuted,
+                fontSize = 8.sp,
+                fontWeight = FontWeight.Bold
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            targetPlayers.chunked(3).forEach { row ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 2.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    row.forEach { player ->
+                        val selected = player.packageName == activeLaunchPkg
+                        CmdPillButton(
+                            text = "${if (selected) "● " else ""}${TrackUtils.shortSourceLabel(player.packageName)}",
+                            bg = if (selected) palette.cmdGreen else palette.pill,
+                            fg = if (selected) Color.Black else palette.textMuted,
+                            modifier = Modifier.weight(1f),
+                            height = 28.dp,
+                            fontSize = 8.sp,
+                            onClick = { onSelectLaunchPackage(player.packageName, player.label) }
                         )
                     }
                 }

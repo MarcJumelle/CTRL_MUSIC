@@ -145,6 +145,17 @@ object MusicRepository {
     fun emitProgressTick() {
         _progressTickMs.value = System.currentTimeMillis()
     }
+
+    private val _servicePickerOpen = MutableStateFlow(false)
+    val servicePickerOpen: StateFlow<Boolean> = _servicePickerOpen.asStateFlow()
+
+    fun toggleServicePicker() {
+        _servicePickerOpen.value = !_servicePickerOpen.value
+    }
+
+    fun closeServicePicker() {
+        _servicePickerOpen.value = false
+    }
     private val coverMemoryCache = LruCache<String, Bitmap>(24)
 
     private data class RawWidgetPrefs(

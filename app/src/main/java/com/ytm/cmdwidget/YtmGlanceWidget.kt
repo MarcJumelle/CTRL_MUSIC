@@ -65,7 +65,6 @@ import androidx.glance.unit.ColorProvider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
-import java.net.URLEncoder
 import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.coroutines.resume
@@ -91,6 +90,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
     companion object {
         val PARAM_STYLE = ActionParameters.Key<String>("style")
         val PARAM_SLOT_INDEX = ActionParameters.Key<Int>("slot_index")
+        val PARAM_LAUNCH_PACKAGE = ActionParameters.Key<String>("launch_package")
     }
 
     override val sizeMode: SizeMode = SizeMode.Exact
@@ -112,13 +112,15 @@ class YtmGlanceWidget : GlanceAppWidget() {
             val config by WidgetConfigStore.observe(context)
                 .collectAsState(initial = initialConfig)
             val progressTick by MusicRepository.progressTickMs.collectAsState()
+            val servicePickerOpen by MusicRepository.servicePickerOpen.collectAsState()
             val isCompact = LocalSize.current.height < 195.dp
 
             WidgetRoot(
                 state = state,
                 config = config,
                 isCompact = isCompact,
-                progressTickMs = progressTick
+                progressTickMs = progressTick,
+                servicePickerOpen = servicePickerOpen
             )
         }
     }
@@ -128,7 +130,8 @@ class YtmGlanceWidget : GlanceAppWidget() {
         state: WidgetUiState,
         config: WidgetConfig,
         isCompact: Boolean,
-        progressTickMs: Long
+        progressTickMs: Long,
+        servicePickerOpen: Boolean
     ) {
         val cmdGreen = Color(config.themePreset.accentArgb)
         val cmdGreenText = Color(config.themePreset.accentTextArgb)
@@ -143,6 +146,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
                 state = state,
                 config = config,
                 progressTickMs = progressTickMs,
+                servicePickerOpen = servicePickerOpen,
                 cmdGreen = cmdGreen,
                 cmdGreenText = cmdGreenText,
                 textPrimary = textPrimary,
@@ -156,6 +160,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
                 state = state,
                 config = config,
                 progressTickMs = progressTickMs,
+                servicePickerOpen = servicePickerOpen,
                 cmdGreen = cmdGreen,
                 cmdGreenText = cmdGreenText,
                 textPrimary = textPrimary,
@@ -273,6 +278,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
         state: WidgetUiState,
         config: WidgetConfig,
         progressTickMs: Long,
+        servicePickerOpen: Boolean,
         cmdGreen: Color,
         cmdGreenText: Color,
         textPrimary: Color,
@@ -282,6 +288,8 @@ class YtmGlanceWidget : GlanceAppWidget() {
         borderColor: Color
     ) {
         val widgetSize = LocalSize.current
+        val availablePlayers = config.availableTargetPlayers()
+        val launchPkg = config.effectiveLaunchPackage()
         Box(
             modifier = GlanceModifier
                 .fillMaxWidth()
@@ -387,14 +395,43 @@ class YtmGlanceWidget : GlanceAppWidget() {
                 }
 
                 Spacer(modifier = GlanceModifier.height(6.dp))
-                StyleChipsRow(
-                    activeStyle = state.activeStyle,
-                    styles = config.enabledStyles(),
-                    cmdGreen = cmdGreen,
-                    pillColor = pillColor,
-                    textMuted = textMuted,
-                    chipHeightDp = 30
-                )
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(modifier = GlanceModifier.defaultWeight()) {
+                        StyleChipsRow(
+                            activeStyle = state.activeStyle,
+                            styles = config.enabledStyles(),
+                            cmdGreen = cmdGreen,
+                            pillColor = pillColor,
+                            textMuted = textMuted,
+                            chipHeightDp = 30
+                        )
+                    }
+                    if (availablePlayers.size > 1) {
+                        Spacer(modifier = GlanceModifier.width(4.dp))
+                        ServicePickerPill(
+                            activePackage = launchPkg,
+                            canSwitch = true,
+                            isOpen = servicePickerOpen,
+                            cmdGreen = cmdGreen,
+                            cmdGreenText = cmdGreenText,
+                            pillColor = pillColor,
+                            heightDp = 30
+                        )
+                    }
+                }
+                if (servicePickerOpen && availablePlayers.size > 1) {
+                    Spacer(modifier = GlanceModifier.height(5.dp))
+                    ServicePickerDropdownRow(
+                        players = availablePlayers,
+                        activePackage = launchPkg,
+                        cmdGreen = cmdGreen,
+                        pillColor = pillColor,
+                        textMuted = textMuted
+                    )
+                }
             }
         }
     }
@@ -404,6 +441,7 @@ class YtmGlanceWidget : GlanceAppWidget() {
         state: WidgetUiState,
         config: WidgetConfig,
         progressTickMs: Long,
+        servicePickerOpen: Boolean,
         cmdGreen: Color,
         cmdGreenText: Color,
         textPrimary: Color,
@@ -418,6 +456,8 @@ class YtmGlanceWidget : GlanceAppWidget() {
         val coverSizeDp = minOf(maxFromWidth, maxFromHeight).coerceIn(46f, 86f).dp
         val badgeLabel = config.findStyle(state.activeStyle)?.badgeLabel?.uppercase(Locale.FRENCH)
             ?: state.activeStyle.uppercase(Locale.FRENCH)
+        val availablePlayers = config.availableTargetPlayers()
+        val launchPkg = config.effectiveLaunchPackage()
 
         Column(
             modifier = GlanceModifier
@@ -452,23 +492,18 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                     .background(pillColor)
                                     .cornerRadius(8.dp)
                                     .clickable(actionStartActivity<MainActivity>())
-                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
                             ) {
                                 val statusDot = if (state.playback.isPlaying) "●" else "○"
                                 val radioLabel = state.radioLabel
                                 val activeLabel = if (!radioLabel.isNullOrBlank()) {
-                                    "RADIO · ${radioLabel.uppercase(Locale.FRENCH).take(12)}"
+                                    "RADIO · ${radioLabel.uppercase(Locale.FRENCH).take(10)}"
                                 } else {
-                                    badgeLabel
-                                }
-                                val sourceSuffix = if (state.playback.sourcePackage != TrackConstants.YTM_PACKAGE) {
-                                    " · ${TrackUtils.shortSourceLabel(state.playback.sourcePackage)}"
-                                } else {
-                                    ""
+                                    badgeLabel.take(12)
                                 }
                                 val badgeSuffix = if (state.isRefreshing) " · SYNC" else ""
                                 Text(
-                                    text = "$statusDot $activeLabel$sourceSuffix$badgeSuffix",
+                                    text = "$statusDot $activeLabel$badgeSuffix",
                                     maxLines = 1,
                                     style = TextStyle(
                                         color = ColorProvider(cmdGreenText),
@@ -479,6 +514,18 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                 )
                             }
 
+                            Spacer(modifier = GlanceModifier.width(5.dp))
+
+                            ServicePickerPill(
+                                activePackage = launchPkg,
+                                canSwitch = availablePlayers.size > 1,
+                                isOpen = servicePickerOpen,
+                                cmdGreen = cmdGreen,
+                                cmdGreenText = cmdGreenText,
+                                pillColor = pillColor,
+                                heightDp = 26
+                            )
+
                             Spacer(modifier = GlanceModifier.defaultWeight())
 
                             val isRadioActive = !state.radioLabel.isNullOrBlank()
@@ -486,24 +533,35 @@ class YtmGlanceWidget : GlanceAppWidget() {
                                 symbol = "≈",
                                 bg = if (isRadioActive) cmdGreen else pillColor,
                                 fg = if (isRadioActive) Color.Black else cmdGreenText,
-                                widthDp = 36,
+                                widthDp = 34,
                                 action = actionRunCallback<SimilarRadioAction>()
                             )
-                            Spacer(modifier = GlanceModifier.width(5.dp))
+                            Spacer(modifier = GlanceModifier.width(4.dp))
                             IconActionPill(
                                 symbol = if (state.isLiked) "♥" else "♡",
                                 bg = pillColor,
                                 fg = if (state.isLiked) cmdGreenText else textMuted,
-                                widthDp = 36,
+                                widthDp = 34,
                                 action = actionRunCallback<ToggleLikeAction>()
                             )
-                            Spacer(modifier = GlanceModifier.width(5.dp))
+                            Spacer(modifier = GlanceModifier.width(4.dp))
                             IconActionPill(
                                 symbol = "✕",
                                 bg = pillColor,
                                 fg = textMuted,
-                                widthDp = 36,
+                                widthDp = 34,
                                 action = actionRunCallback<RequestDislikeAction>()
+                            )
+                        }
+
+                        if (servicePickerOpen && availablePlayers.size > 1) {
+                            Spacer(modifier = GlanceModifier.height(5.dp))
+                            ServicePickerDropdownRow(
+                                players = availablePlayers,
+                                activePackage = launchPkg,
+                                cmdGreen = cmdGreen,
+                                pillColor = pillColor,
+                                textMuted = textMuted
                             )
                         }
 
@@ -772,6 +830,107 @@ class YtmGlanceWidget : GlanceAppWidget() {
     }
 
     @Composable
+    private fun ServicePickerPill(
+        activePackage: String,
+        canSwitch: Boolean,
+        isOpen: Boolean,
+        cmdGreen: Color,
+        cmdGreenText: Color,
+        pillColor: Color,
+        heightDp: Int = 26
+    ) {
+        val label = TrackUtils.shortSourceLabel(activePackage)
+        val suffix = when {
+            !canSwitch -> ""
+            isOpen -> " ▴"
+            else -> " ▾"
+        }
+        val bg = if (isOpen && canSwitch) cmdGreen else pillColor
+        val fg = if (isOpen && canSwitch) Color.Black else cmdGreenText
+        val clickModifier = if (canSwitch) {
+            GlanceModifier.clickable(actionRunCallback<ToggleServicePickerAction>())
+        } else {
+            GlanceModifier.clickable(actionStartActivity<MainActivity>())
+        }
+        Box(
+            modifier = GlanceModifier
+                .height(heightDp.dp)
+                .background(bg)
+                .cornerRadius(8.dp)
+                .then(clickModifier)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = "$label$suffix",
+                maxLines = 1,
+                style = TextStyle(
+                    color = ColorProvider(fg),
+                    fontSize = 9.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Monospace
+                )
+            )
+        }
+    }
+
+    @Composable
+    private fun ServicePickerDropdownRow(
+        players: List<KnownPlayer>,
+        activePackage: String,
+        cmdGreen: Color,
+        pillColor: Color,
+        textMuted: Color
+    ) {
+        Column(
+            modifier = GlanceModifier
+                .fillMaxWidth()
+                .background(Color(0xFF0E0E0E))
+                .cornerRadius(10.dp)
+                .padding(4.dp)
+        ) {
+            players.chunked(3).forEachIndexed { rowIdx, rowPlayers ->
+                if (rowIdx > 0) Spacer(modifier = GlanceModifier.height(4.dp))
+                Row(
+                    modifier = GlanceModifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    rowPlayers.forEachIndexed { colIdx, player ->
+                        if (colIdx > 0) Spacer(modifier = GlanceModifier.width(4.dp))
+                        val selected = player.packageName == activePackage
+                        val short = TrackUtils.shortSourceLabel(player.packageName)
+                        Box(
+                            modifier = GlanceModifier
+                                .defaultWeight()
+                                .height(26.dp)
+                                .background(if (selected) cmdGreen else pillColor)
+                                .cornerRadius(7.dp)
+                                .clickable(
+                                    actionRunCallback<SelectLaunchServiceAction>(
+                                        actionParametersOf(PARAM_LAUNCH_PACKAGE to player.packageName)
+                                    )
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "${if (selected) "● " else ""}$short",
+                                maxLines = 1,
+                                style = TextStyle(
+                                    color = ColorProvider(if (selected) Color.Black else textMuted),
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = FontFamily.Monospace,
+                                    textAlign = TextAlign.Center
+                                )
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Composable
     private fun StyleChipsRow(
         activeStyle: String,
         styles: List<StyleConfig>,
@@ -1001,17 +1160,19 @@ private fun dispatchMediaButton(context: Context, keyCode: Int): Boolean? {
 private fun openBrowserFallback(
     context: Context,
     track: TrackSuggestion,
-    directVideoId: String?
+    directVideoId: String?,
+    targetPackage: String
 ): Boolean {
-    val fallbackUri = if (SecurityUtils.isValidYoutubeVideoId(directVideoId)) {
-        Uri.parse("https://music.youtube.com/watch?v=${directVideoId!!.trim()}")
-    } else {
-        val searchQuery = "${track.artist} ${track.title}".trim()
-        val q = URLEncoder.encode(searchQuery, "UTF-8")
-        Uri.parse("https://music.youtube.com/search?q=$q")
-    }
+    val fallbackUrl = YtmPlaybackController.webSearchUrlFor(
+        targetPackage = targetPackage,
+        title = track.title,
+        artist = track.artist,
+        videoId = directVideoId
+    )
     return runCatching {
-        context.startActivity(Intent(Intent.ACTION_VIEW, fallbackUri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        context.startActivity(
+            Intent(Intent.ACTION_VIEW, Uri.parse(fallbackUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }.isSuccess
 }
 
@@ -1214,25 +1375,46 @@ class SimilarRadioAction : ActionCallback {
     }
 }
 
+class ToggleServicePickerAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        MusicRepository.toggleServicePicker()
+        YtmGlanceWidget().updateAll(context)
+    }
+}
+
+class SelectLaunchServiceAction : ActionCallback {
+    override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
+        val pkg = parameters[YtmGlanceWidget.PARAM_LAUNCH_PACKAGE] ?: return
+        WidgetConfigStore.setPreferredLaunchPackage(context, pkg)
+        MusicRepository.closeServicePicker()
+        YtmGlanceWidget().updateAll(context)
+    }
+}
+
 class PlaySlotAction : ActionCallback {
     override suspend fun onAction(context: Context, glanceId: GlanceId, parameters: ActionParameters) {
         val index = parameters[YtmGlanceWidget.PARAM_SLOT_INDEX] ?: return
         val track = MusicRepository.getSlotTrack(context, index) ?: return
+        val targetPackage = WidgetConfigStore.get(context).effectiveLaunchPackage()
+        val isYtmTarget = targetPackage == TrackConstants.YTM_PACKAGE
 
+        MusicRepository.closeServicePicker()
         MusicRepository.recordLaunchedTrack(context, track)
         val previousTitle = MusicRepository.getCurrentTitle(context)
 
-        val directVideoId = if (DeezerRecommendationEngine.isExternalRecId(track.videoId)) {
+        val directVideoId = if (isYtmTarget && DeezerRecommendationEngine.isExternalRecId(track.videoId)) {
             DeezerRecommendationEngine.resolveYoutubeVideoId(context, track, allowRetryMiss = true)
-        } else {
+        } else if (isYtmTarget) {
             track.videoId
+        } else {
+            null
         }
 
-        val controller = YtmPlaybackController.findActiveYtmController(context)
+        val controller = YtmPlaybackController.findActiveControllerForPackage(context, targetPackage)
         Log.d(
             YtmPlaybackController.LOG_TAG,
-            "Slot $index '${track.title}' videoId=${directVideoId ?: "null"} | ${
-                YtmPlaybackController.formatSessionDiagnostics(context, controller)
+            "Slot $index '${track.title}' -> $targetPackage videoId=${directVideoId ?: "null"} | ${
+                YtmPlaybackController.formatSessionDiagnostics(context, controller, targetPackage)
             }"
         )
 
@@ -1249,8 +1431,12 @@ class PlaySlotAction : ActionCallback {
         var dispatchedAny = false
 
         if (controller != null) {
-            val strategies = YtmPlaybackController.getAvailableBackgroundStrategies(controller, directVideoId)
-            Log.d(YtmPlaybackController.LOG_TAG, "Stratégies arrière-plan: $strategies")
+            val strategies = YtmPlaybackController.getAvailableBackgroundStrategies(
+                controller = controller,
+                videoId = directVideoId,
+                targetPackage = targetPackage
+            )
+            Log.d(YtmPlaybackController.LOG_TAG, "Stratégies arrière-plan ($targetPackage): $strategies")
 
             for (strategy in strategies) {
                 val sent = YtmPlaybackController.dispatchBackgroundPlay(
@@ -1278,13 +1464,13 @@ class PlaySlotAction : ActionCallback {
                     wasNotPlaying = wasNotPlaying,
                     initialWaitMs = waitMs
                 )
-                Log.d(YtmPlaybackController.LOG_TAG, "Résultat $strategy: started=$ok sawBuffering=$sawBuffering")
+                Log.d(YtmPlaybackController.LOG_TAG, "Résultat $strategy ($targetPackage): started=$ok sawBuffering=$sawBuffering")
                 if (ok) {
                     started = true
                     break
                 }
                 if (sawBuffering) {
-                    // Ne relance pas une autre commande ni l'app si YT Music est déjà en chargement
+                    // Ne relance pas une autre commande ni l'app si le lecteur est déjà en chargement
                     break
                 }
             }
@@ -1302,14 +1488,15 @@ class PlaySlotAction : ActionCallback {
                 normalizeTrackLabel(curMetaTitle) == normalizeTrackLabel(baselineTitle)
 
             if (shouldOpen) {
-                Log.w(YtmPlaybackController.LOG_TAG, "Fallback ouverture YT Music")
-                openedApp = YtmPlaybackController.openYouTubeMusic(
+                Log.w(YtmPlaybackController.LOG_TAG, "Fallback ouverture $targetPackage")
+                openedApp = YtmPlaybackController.openStreamingApp(
                     context = context,
+                    targetPackage = targetPackage,
                     title = track.title,
                     artist = track.artist,
                     videoId = directVideoId
                 )
-                if (!openedApp && !openBrowserFallback(context, track, directVideoId)) return
+                if (!openedApp && !openBrowserFallback(context, track, directVideoId, targetPackage)) return
             }
         }
 
@@ -1330,7 +1517,7 @@ class PlaySlotAction : ActionCallback {
                 delay(300L)
                 elapsed += 300L
                 MusicListenerService.syncWithActiveMediaSessionSuspend(context)
-                val c = MusicListenerService.getYtmController(context)
+                val c = MusicListenerService.getControllerForPackage(context, targetPackage)
                 val curTitle = runCatching {
                     c?.metadata?.getString(MediaMetadata.METADATA_KEY_TITLE)
                         ?: c?.metadata?.getString(MediaMetadata.METADATA_KEY_DISPLAY_TITLE)

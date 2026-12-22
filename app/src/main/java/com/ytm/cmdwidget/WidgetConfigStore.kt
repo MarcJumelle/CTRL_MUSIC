@@ -118,7 +118,8 @@ data class WidgetConfig(
     val dotDensity: DotDensity = DotDensity.NORMAL,
     val showOffDots: Boolean = true,
     val playerMode: PlayerSourceMode = PlayerSourceMode.YTM_ONLY,
-    val allowedPackages: Set<String> = setOf(TrackConstants.YTM_PACKAGE)
+    val allowedPackages: Set<String> = setOf(TrackConstants.YTM_PACKAGE),
+    val preferredLaunchPackage: String = TrackConstants.YTM_PACKAGE
 ) {
     fun enabledStyles(): List<StyleConfig> =
         styles.filter { it.enabled }
@@ -148,6 +149,24 @@ data class WidgetConfig(
                 packageName in streamingSelection
             }
         }
+    }
+
+    /** Retourne les services de streaming autorisés parmi lesquels l'utilisateur peut lancer la lecture. */
+    fun availableTargetPlayers(): List<KnownPlayer> = when (playerMode) {
+        PlayerSourceMode.YTM_ONLY -> WidgetConfigStore.KNOWN_PLAYERS.filter { it.packageName == TrackConstants.YTM_PACKAGE }
+        PlayerSourceMode.ALL_MEDIA -> WidgetConfigStore.KNOWN_PLAYERS
+        PlayerSourceMode.CUSTOM -> {
+            val picked = WidgetConfigStore.KNOWN_PLAYERS.filter { it.packageName in allowedPackages }
+            picked.ifEmpty { WidgetConfigStore.KNOWN_PLAYERS.filter { it.packageName == TrackConstants.YTM_PACKAGE } }
+        }
+    }
+
+    /** Retourne le package exact sur lequel lancer les recommandations (toujours dans [availableTargetPlayers]). */
+    fun effectiveLaunchPackage(): String {
+        val available = availableTargetPlayers()
+        return available.firstOrNull { it.packageName == preferredLaunchPackage }?.packageName
+            ?: available.firstOrNull()?.packageName
+            ?: TrackConstants.YTM_PACKAGE
     }
 }
 
@@ -921,6 +940,7 @@ object WidgetConfigStore {
         put("showOffDots", config.showOffDots)
         put("playerMode", config.playerMode.id)
         put("allowedPackages", JSONArray(config.allowedPackages.sorted()))
+        put("preferredLaunchPackage", config.effectiveLaunchPackage())
         put("styles", JSONArray().apply {
             config.styles.forEach { s ->
                 put(
@@ -945,6 +965,7 @@ object WidgetConfigStore {
         put("showOffDots", config.showOffDots)
         put("playerMode", config.playerMode.id)
         put("allowedPackages", JSONArray(config.allowedPackages.sorted()))
+        put("preferredLaunchPackage", config.effectiveLaunchPackage())
         put("styles", JSONArray().apply {
             config.styles.forEach { s ->
                 put(
@@ -1046,7 +1067,9 @@ object WidgetConfigStore {
             setOf(TrackConstants.YTM_PACKAGE)
         }
 
-        return WidgetConfig(
+        val playerMode = PlayerSourceMode.fromId(obj.optString("playerMode", PlayerSourceMode.YTM_ONLY.id))
+        val rawPreferred = obj.optString("preferredLaunchPackage", TrackConstants.YTM_PACKAGE).trim()
+        val parsed = WidgetConfig(
             styles = normalizeStyles(styles),
             seeds = seeds,
             preserveDotAccents = obj.optBoolean("preserveDotAccents", true),
@@ -1054,9 +1077,19 @@ object WidgetConfigStore {
             themePreset = ThemePreset.fromId(obj.optString("themePreset", ThemePreset.CTRL_GREEN.id)),
             dotDensity = DotDensity.fromId(obj.optString("dotDensity", DotDensity.NORMAL.id)),
             showOffDots = obj.optBoolean("showOffDots", true),
-            playerMode = PlayerSourceMode.fromId(obj.optString("playerMode", PlayerSourceMode.YTM_ONLY.id)),
-            allowedPackages = allowedSet
+            playerMode = playerMode,
+            allowedPackages = allowedSet,
+            preferredLaunchPackage = rawPreferred.takeIf { it in KNOWN_PLAYER_PACKAGES } ?: TrackConstants.YTM_PACKAGE
         )
+        return parsed.copy(preferredLaunchPackage = parsed.effectiveLaunchPackage())
+    }
+
+    /** Met à jour le service cible utilisé pour lancer les recommandations depuis le widget. */
+    fun setPreferredLaunchPackage(context: Context, packageName: String): WidgetConfig {
+        val current = get(context)
+        val allowed = current.availableTargetPlayers().map { it.packageName }
+        val nextPkg = if (packageName in allowed) packageName else current.effectiveLaunchPackage()
+        return save(context, current.copy(preferredLaunchPackage = nextPkg))
     }
 
     private fun httpGetString(urlString: String): String? {

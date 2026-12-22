@@ -12,6 +12,7 @@ import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
 import android.util.Log
+import java.net.URLEncoder
 
 enum class YtmPlayResult {
     SENT_BACKGROUND,
@@ -33,12 +34,13 @@ object YtmPlaybackController {
     const val LOG_TAG = "YtmPlay"
     private const val YTM_PACKAGE = "com.google.android.apps.youtube.music"
 
-    /** Lance un morceau silencieusement si une session YT Music répond, sinon ouvre l'app cible. */
+    /** Lance un morceau silencieusement sur [targetPackage] si une session média répond, sinon ouvre l'app choisie. */
     fun playOrOpen(
         context: Context,
         title: String,
         artist: String,
         videoId: String? = null,
+        targetPackage: String = WidgetConfigStore.get(context).effectiveLaunchPackage(),
         listenerServiceClass: Class<*> = MusicListenerService::class.java
     ): YtmPlayResult {
         val cleanTitle = title.trim()
@@ -52,11 +54,17 @@ object YtmPlaybackController {
             return YtmPlayResult.FAILED
         }
 
-        // 1. Si YT Music a déjà une session média active -> lecture silencieuse (URI puis Search)
-        val activeController = findActiveYtmController(context, listenerServiceClass)
-        Log.d(LOG_TAG, "playOrOpen '$cleanTitle' | ${formatSessionDiagnostics(context, activeController, listenerServiceClass)}")
+        val resolvedPkg = targetPackage.takeIf { it in WidgetConfigStore.KNOWN_PLAYER_PACKAGES }
+            ?: TrackConstants.YTM_PACKAGE
+
+        // 1. Si le service ciblé a déjà une session média active -> lecture silencieuse
+        val activeController = findActiveControllerForPackage(context, resolvedPkg, listenerServiceClass)
+        Log.d(
+            LOG_TAG,
+            "playOrOpen '$cleanTitle' -> $resolvedPkg | ${formatSessionDiagnostics(context, activeController, resolvedPkg, listenerServiceClass)}"
+        )
         if (activeController != null) {
-            val strategies = getAvailableBackgroundStrategies(activeController, videoId)
+            val strategies = getAvailableBackgroundStrategies(activeController, videoId, resolvedPkg)
             for (strategy in strategies) {
                 if (dispatchBackgroundPlay(activeController, strategy, cleanTitle, cleanArtist, videoId)) {
                     return YtmPlayResult.SENT_BACKGROUND
@@ -64,16 +72,17 @@ object YtmPlaybackController {
             }
         }
 
-        // 2. Sinon -> ouverture directe dans YT Music
-        return if (openYouTubeMusic(context, cleanTitle, cleanArtist, videoId)) {
+        // 2. Sinon -> ouverture directe dans le service de streaming sélectionné
+        return if (openStreamingApp(context, resolvedPkg, cleanTitle, cleanArtist, videoId)) {
             YtmPlayResult.OPENED_APP
         } else {
             YtmPlayResult.FAILED
         }
     }
 
-    fun findActiveYtmController(
+    fun findActiveControllerForPackage(
         context: Context,
+        packageName: String,
         listenerServiceClass: Class<*> = MusicListenerService::class.java
     ): MediaController? {
         if (!isNotificationListenerEnabled(context)) return null
@@ -81,9 +90,14 @@ object YtmPlaybackController {
             ?: return null
         val component = ComponentName(context, listenerServiceClass)
         return runCatching {
-            MusicListenerService.pickBestYtmController(msm.getActiveSessions(component))
+            MusicListenerService.pickBestControllerForPackage(msm.getActiveSessions(component), packageName)
         }.getOrNull()
     }
+
+    fun findActiveYtmController(
+        context: Context,
+        listenerServiceClass: Class<*> = MusicListenerService::class.java
+    ): MediaController? = findActiveControllerForPackage(context, YTM_PACKAGE, listenerServiceClass)
 
     fun findActivePlayerController(
         context: Context,
@@ -102,10 +116,13 @@ object YtmPlaybackController {
     /** Liste les stratégies de lecture silencieuse supportées par le [controller] selon ses flags d'actions. */
     fun getAvailableBackgroundStrategies(
         controller: MediaController,
-        videoId: String?
+        videoId: String?,
+        targetPackage: String = YTM_PACKAGE
     ): List<YtmBackgroundStrategy> {
         val actions = runCatching { controller.playbackState?.actions }.getOrNull() ?: 0L
-        val canUri = SecurityUtils.isValidYoutubeVideoId(videoId) && (actions and PlaybackState.ACTION_PLAY_FROM_URI) != 0L
+        val canUri = targetPackage == YTM_PACKAGE &&
+            SecurityUtils.isValidYoutubeVideoId(videoId) &&
+            (actions and PlaybackState.ACTION_PLAY_FROM_URI) != 0L
         val canSearch = actions == 0L || (actions and PlaybackState.ACTION_PLAY_FROM_SEARCH) != 0L
         return buildList {
             if (canUri) add(YtmBackgroundStrategy.URI)
@@ -154,6 +171,93 @@ object YtmPlaybackController {
                 }.onFailure {
                     Log.w(LOG_TAG, "playFromSearch failed: ${it.message}")
                 }.isSuccess
+            }
+        }
+    }
+
+    /** Ouvre le service de streaming ciblé via intention média, deep-link de recherche, ou lancement simple. */
+    fun openStreamingApp(
+        context: Context,
+        targetPackage: String,
+        title: String,
+        artist: String,
+        videoId: String?
+    ): Boolean {
+        if (targetPackage == YTM_PACKAGE) {
+            return openYouTubeMusic(context, title, artist, videoId)
+        }
+        val pm = context.packageManager
+        val cleanTitle = title.trim()
+        val cleanArtist = artist.trim()
+        val query = listOf(cleanArtist, cleanTitle)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .trim()
+
+        // 1. Intention standard Android de lecture/recherche ciblant explicitement l'app choisie
+        if (query.isNotBlank()) {
+            val searchIntent = Intent(MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH).apply {
+                setPackage(targetPackage)
+                putExtra(MediaStore.EXTRA_MEDIA_FOCUS, "vnd.android.cursor.item/audio")
+                if (cleanArtist.isNotBlank()) putExtra(MediaStore.EXTRA_MEDIA_ARTIST, cleanArtist)
+                if (cleanTitle.isNotBlank()) putExtra(MediaStore.EXTRA_MEDIA_TITLE, cleanTitle)
+                putExtra(SearchManager.QUERY, query)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            if (searchIntent.resolveActivity(pm) != null &&
+                runCatching { context.startActivity(searchIntent) }.isSuccess
+            ) {
+                return true
+            }
+        }
+
+        // 2. Deep-link de recherche spécifique au service, restreint à son package
+        if (query.isNotBlank()) {
+            val encoded = URLEncoder.encode(query, "UTF-8")
+            val deepLink = when (targetPackage) {
+                "com.spotify.music" -> "spotify:search:$encoded"
+                else -> webSearchUrlFor(targetPackage, cleanTitle, cleanArtist, videoId)
+            }
+            val viewIntent = Intent(Intent.ACTION_VIEW, Uri.parse(deepLink)).apply {
+                setPackage(targetPackage)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            if (viewIntent.resolveActivity(pm) != null &&
+                runCatching { context.startActivity(viewIntent) }.isSuccess
+            ) {
+                return true
+            }
+        }
+
+        // 3. Repli : simple ouverture de l'application sélectionnée
+        val launchIntent = pm.getLaunchIntentForPackage(targetPackage)?.apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        } ?: return false
+        return runCatching { context.startActivity(launchIntent) }.isSuccess
+    }
+
+    /** URL web de repli correspondant au service de streaming sélectionné. */
+    fun webSearchUrlFor(
+        targetPackage: String,
+        title: String,
+        artist: String,
+        videoId: String? = null
+    ): String {
+        val query = listOf(artist.trim(), title.trim())
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+            .trim()
+        val encoded = URLEncoder.encode(query, "UTF-8")
+        return when (targetPackage) {
+            "com.spotify.music" -> "https://open.spotify.com/search/$encoded"
+            "deezer.android.app" -> "https://www.deezer.com/search/$encoded"
+            "com.aspiro.tidal" -> "https://listen.tidal.com/search?q=$encoded"
+            "com.qobuz.music" -> "https://play.qobuz.com/search?q=$encoded"
+            "com.apple.android.music" -> "https://music.apple.com/search?term=$encoded"
+            else -> if (SecurityUtils.isValidYoutubeVideoId(videoId)) {
+                "https://music.youtube.com/watch?v=${videoId!!.trim()}"
+            } else {
+                "https://music.youtube.com/search?q=$encoded"
             }
         }
     }
@@ -209,6 +313,7 @@ object YtmPlaybackController {
     fun formatSessionDiagnostics(
         context: Context,
         controller: MediaController?,
+        targetPackage: String = YTM_PACKAGE,
         listenerServiceClass: Class<*> = MusicListenerService::class.java
     ): String {
         val listenerOk = isNotificationListenerEnabled(context)
@@ -216,13 +321,13 @@ object YtmPlaybackController {
             runCatching {
                 val msm = context.getSystemService(Context.MEDIA_SESSION_SERVICE) as? MediaSessionManager
                 val component = ComponentName(context, listenerServiceClass)
-                msm?.getActiveSessions(component)?.count { it.packageName == YTM_PACKAGE } ?: 0
+                msm?.getActiveSessions(component)?.count { it.packageName == targetPackage } ?: 0
             }.getOrDefault(-1)
         } else {
             -1
         }
         if (controller == null) {
-            return "listener=$listenerOk ytmSessions=$sessionCount ctrl=null"
+            return "listener=$listenerOk pkg=$targetPackage sessions=$sessionCount ctrl=null"
         }
         val pb = runCatching { controller.playbackState }.getOrNull()
         val stateName = when (pb?.state) {
