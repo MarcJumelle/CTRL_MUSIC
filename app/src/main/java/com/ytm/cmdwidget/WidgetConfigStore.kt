@@ -95,7 +95,7 @@ enum class DotDensity(
 
 enum class PlayerSourceMode(val id: String, val label: String) {
     YTM_ONLY("ytm_only", "YTM SEUL"),
-    ALL_MEDIA("all_media", "TOUT LECTEUR"),
+    ALL_MEDIA("all_media", "STREAMING"),
     CUSTOM("custom", "SÉLECTION");
 
     companion object {
@@ -139,8 +139,14 @@ data class WidgetConfig(
         if (packageName.isNullOrBlank()) return false
         return when (playerMode) {
             PlayerSourceMode.YTM_ONLY -> packageName == TrackConstants.YTM_PACKAGE
-            PlayerSourceMode.ALL_MEDIA -> true
-            PlayerSourceMode.CUSTOM -> packageName in allowedPackages.ifEmpty { setOf(TrackConstants.YTM_PACKAGE) }
+            PlayerSourceMode.ALL_MEDIA -> packageName in WidgetConfigStore.KNOWN_PLAYER_PACKAGES
+            PlayerSourceMode.CUSTOM -> {
+                val streamingSelection = allowedPackages
+                    .filter { it in WidgetConfigStore.KNOWN_PLAYER_PACKAGES }
+                    .toSet()
+                    .ifEmpty { setOf(TrackConstants.YTM_PACKAGE) }
+                packageName in streamingSelection
+            }
         }
     }
 }
@@ -173,10 +179,12 @@ object WidgetConfigStore {
         KnownPlayer(TrackConstants.YTM_PACKAGE, "YouTube Music"),
         KnownPlayer("com.spotify.music", "Spotify"),
         KnownPlayer("deezer.android.app", "Deezer"),
-        KnownPlayer("org.videolan.vlc", "VLC"),
-        KnownPlayer("com.maxmpz.audioplayer", "Poweramp"),
-        KnownPlayer("com.apple.android.music", "Apple Music")
+        KnownPlayer("com.apple.android.music", "Apple Music"),
+        KnownPlayer("com.aspiro.tidal", "Tidal"),
+        KnownPlayer("com.qobuz.music", "Qobuz")
     )
+
+    val KNOWN_PLAYER_PACKAGES: Set<String> = KNOWN_PLAYERS.map { it.packageName }.toSet()
 
     val DEFAULT_STYLES: List<StyleConfig> = listOf(
         StyleConfig("metal", "metal", "METAL", "METAL", true, 0),
@@ -1029,7 +1037,7 @@ object WidgetConfigStore {
             buildSet {
                 for (i in 0 until allowedArr.length()) {
                     val pkg = allowedArr.optString(i).trim()
-                    if (pkg.isNotBlank() && pkg.matches(Regex("[a-zA-Z0-9._]+"))) {
+                    if (pkg in KNOWN_PLAYER_PACKAGES) {
                         add(pkg)
                     }
                 }

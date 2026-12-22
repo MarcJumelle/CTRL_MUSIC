@@ -2422,10 +2422,10 @@ private fun SystemTabContent(
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "SOURCE LECTEUR (MULTI-APPS)", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = "SERVICES DE STREAMING", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(4.dp))
         CmdText(
-            text = "Choisis quel(s) lecteur(s) Android le widget affiche et contrôle. Les pochettes de suggestions restent lancées dans YouTube Music.",
+            text = "Choisis quel(s) service(s) de streaming le widget affiche et contrôle (lecteurs locaux exclus). Les pochettes de suggestions restent lancées dans YouTube Music.",
             color = palette.textMuted.copy(alpha = 0.8f),
             fontSize = 9.sp,
             maxLines = 3

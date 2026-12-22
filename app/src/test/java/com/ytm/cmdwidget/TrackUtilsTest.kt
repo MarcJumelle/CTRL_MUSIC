@@ -111,6 +111,8 @@ class TrackUtilsTest {
         assertEquals("YTM", TrackUtils.shortSourceLabel(TrackConstants.YTM_PACKAGE))
         assertEquals("SPOTIFY", TrackUtils.shortSourceLabel("com.spotify.music"))
         assertEquals("DEEZER", TrackUtils.shortSourceLabel("deezer.android.app"))
+        assertEquals("TIDAL", TrackUtils.shortSourceLabel("com.aspiro.tidal"))
+        assertEquals("QOBUZ", TrackUtils.shortSourceLabel("com.qobuz.music"))
         assertEquals("MYPLAYER", TrackUtils.shortSourceLabel("org.example.myplayer"))
     }
 }

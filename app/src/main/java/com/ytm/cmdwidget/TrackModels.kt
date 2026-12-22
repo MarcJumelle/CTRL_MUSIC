@@ -217,9 +217,9 @@ object TrackUtils {
         TrackConstants.YTM_PACKAGE -> "YTM"
         "com.spotify.music" -> "SPOTIFY"
         "deezer.android.app" -> "DEEZER"
-        "org.videolan.vlc" -> "VLC"
-        "com.maxmpz.audioplayer" -> "POWERAMP"
         "com.apple.android.music" -> "APPLE"
+        "com.aspiro.tidal" -> "TIDAL"
+        "com.qobuz.music" -> "QOBUZ"
         else -> packageName.substringAfterLast('.').uppercase(Locale.ROOT).take(8).ifBlank { "AUDIO" }
     }
 }
