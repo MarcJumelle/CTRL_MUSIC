@@ -1,5 +1,6 @@
 package com.ytm.cmdwidget
 
+import android.app.SearchManager
 import android.appwidget.AppWidgetManager
 import android.content.ClipData
 import android.content.ClipboardManager
@@ -8,6 +9,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.os.Bundle
+import android.provider.MediaStore
 import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -79,6 +81,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.glance.appwidget.GlanceAppWidgetManager
 import androidx.glance.appwidget.updateAll
+import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -101,6 +104,27 @@ class MainActivity : ComponentActivity() {
         }
         setContent {
             CmdConfigApp()
+        }
+        handleVoiceSearchIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleVoiceSearchIntent(intent)
+    }
+
+    private fun handleVoiceSearchIntent(incoming: Intent?) {
+        if (incoming?.action != MediaStore.INTENT_ACTION_MEDIA_PLAY_FROM_SEARCH) return
+        val query = incoming.getStringExtra(SearchManager.QUERY)?.trim().orEmpty()
+        if (query.isEmpty()) return
+        lifecycleScope.launch(Dispatchers.IO) {
+            YtmPlaybackController.playOrOpen(
+                context = applicationContext,
+                title = query,
+                artist = "",
+                videoId = null
+            )
         }
     }
 }
