@@ -81,7 +81,10 @@ class WidgetConfigStoreTest {
         val globalSeeds = normalized.filter { it.styleId == null }
         assertEquals(WidgetConfigStore.MAX_SEEDS_PER_STYLE, rockSeeds.size)
         assertEquals(1, globalSeeds.size)
-        assertEquals("k1", rockSeeds.first().key)
+        // distinctBy keeps the first k1 (addedAt=1), then per-style cap keeps the 10 newest (k15..k6)
+        assertEquals("k15", rockSeeds.first().key)
+        assertFalse(rockSeeds.any { it.key == "k1" })
+        assertEquals((6..15).map { "k$it" }.toSet(), rockSeeds.map { it.key }.toSet())
     }
 
     @Test
@@ -101,7 +104,7 @@ class WidgetConfigStoreTest {
     @Test
     fun buildSeedKey_andLabelSanitizers_produceNormalizedOutputs() {
         assertEquals(
-            TrackUtils.normalizeTrackKey("La Bohème", "Charles Aznavour"),
+            "charles aznavour::la boheme",
             WidgetConfigStore.buildSeedKey("La Bohème", "Charles Aznavour")
         )
         assertEquals("FRENCH", WidgetConfigStore.sanitizeChipLabel("  french pop  ").take(6))

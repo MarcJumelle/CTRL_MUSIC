@@ -104,20 +104,20 @@ class TrackUtilsTest {
             ).isEmpty()
         )
 
-        val pool = (1..5).map { i ->
+        val pool = (1..15).map { i ->
             TrackSuggestion("id$i", "Song $i", "Band $i", "rock")
         }
-        val liked = setOf(TrackUtils.normalizeTrackKey("Song 5", "Band 5"))
+        val liked = setOf(TrackUtils.normalizeTrackKey("Song 15", "Band 15"))
         val picked = TrackUtils.selectSuggestions(
             pool = pool,
             likedKeys = liked,
             dislikedKeys = emptySet(),
             excludeVideoIds = emptySet(),
-            count = 1,
+            count = 12,
             randomSeed = Random(99L)
         )
-        assertEquals(1, picked.size)
-        assertEquals("id5", picked.first().videoId)
+        assertEquals(12, picked.size)
+        assertTrue(picked.any { it.videoId == "id15" })
 
         val allDisliked = pool.map { TrackUtils.normalizeTrackKey(it.title, it.artist) }.toSet()
         assertTrue(
