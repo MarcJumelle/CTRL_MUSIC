@@ -2,6 +2,7 @@ package com.ytm.cmdwidget
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -91,6 +92,60 @@ class TrackUtilsTest {
     }
 
     @Test
+    fun selectSuggestions_prioritizesLikedAndHandlesEmptyOrAllDislikedPools() {
+        assertTrue(
+            TrackUtils.selectSuggestions(
+                pool = emptyList(),
+                likedKeys = emptySet(),
+                dislikedKeys = emptySet(),
+                excludeVideoIds = emptySet(),
+                count = 4,
+                randomSeed = Random(7L)
+            ).isEmpty()
+        )
+
+        val pool = (1..5).map { i ->
+            TrackSuggestion("id$i", "Song $i", "Band $i", "rock")
+        }
+        val liked = setOf(TrackUtils.normalizeTrackKey("Song 5", "Band 5"))
+        val picked = TrackUtils.selectSuggestions(
+            pool = pool,
+            likedKeys = liked,
+            dislikedKeys = emptySet(),
+            excludeVideoIds = emptySet(),
+            count = 1,
+            randomSeed = Random(99L)
+        )
+        assertEquals(1, picked.size)
+        assertEquals("id5", picked.first().videoId)
+
+        val allDisliked = pool.map { TrackUtils.normalizeTrackKey(it.title, it.artist) }.toSet()
+        assertTrue(
+            TrackUtils.selectSuggestions(
+                pool = pool,
+                likedKeys = emptySet(),
+                dislikedKeys = allDisliked,
+                excludeVideoIds = emptySet(),
+                count = 4,
+                randomSeed = Random(99L)
+            ).isEmpty()
+        )
+    }
+
+    @Test
+    fun trackConstants_providesPlaylistsAndFourFallbacksForDefaultStyles() {
+        val defaultStyles = listOf("metal", "rock", "jazz", "electro", "fr")
+        defaultStyles.forEach { style ->
+            assertNotNull("Missing playlistId for $style", TrackConstants.optionalPlaylistIdFor(style))
+            assertTrue("Blank playlistId for $style", TrackConstants.playlistIdFor(style).isNotBlank())
+            val fallbacks = TrackConstants.fallbackTracksFor(style)
+            assertEquals("Expected 4 fallbacks for $style", TrackConstants.SLOTS_COUNT, fallbacks.size)
+            assertTrue(fallbacks.all { it.title.isNotBlank() && it.artist.isNotBlank() })
+        }
+        assertNull(TrackConstants.optionalPlaylistIdFor("unknown_custom_style"))
+    }
+
+    @Test
     fun formatDurationMs_formatsMinutesAndHours() {
         assertEquals("0:00", TrackUtils.formatDurationMs(-500L))
         assertEquals("0:05", TrackUtils.formatDurationMs(5_000L))
@@ -107,10 +162,11 @@ class TrackUtilsTest {
     }
 
     @Test
-    fun shortSourceLabel_mapsKnownAndFallbackPackages() {
+    fun shortSourceLabel_mapsAllSixStreamingServicesAndFallback() {
         assertEquals("YTM", TrackUtils.shortSourceLabel(TrackConstants.YTM_PACKAGE))
         assertEquals("SPOTIFY", TrackUtils.shortSourceLabel("com.spotify.music"))
         assertEquals("DEEZER", TrackUtils.shortSourceLabel("deezer.android.app"))
+        assertEquals("APPLE", TrackUtils.shortSourceLabel("com.apple.android.music"))
         assertEquals("TIDAL", TrackUtils.shortSourceLabel("com.aspiro.tidal"))
         assertEquals("QOBUZ", TrackUtils.shortSourceLabel("com.qobuz.music"))
         assertEquals("MYPLAYER", TrackUtils.shortSourceLabel("org.example.myplayer"))

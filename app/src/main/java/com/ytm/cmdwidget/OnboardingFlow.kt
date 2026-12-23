@@ -194,6 +194,8 @@ internal fun OnboardingScreen(
     onOpenUserGuide: () -> Unit = {}
 ) {
     val context = LocalContext.current
+    val currentLanguage = LocalAppLanguage.current
+    val s = LocalAppStrings.current
     val scope = rememberCoroutineScope()
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -240,7 +242,7 @@ internal fun OnboardingScreen(
         val pack = ONBOARDING_PACKS.firstOrNull { it.id == selectedPackId }
         scope.launch {
             isApplyingPack = true
-            statusMsg = "Chargement des titres les plus écoutés sur Deezer..."
+            statusMsg = s.onbLoadingDeezer
             val updated = withContext(Dispatchers.IO) {
                 val baseConfig = if (pack != null) {
                     val keptSeeds = savedConfig.seeds.map { seed ->
@@ -278,9 +280,9 @@ internal fun OnboardingScreen(
             }
             targetStyleId = null
             statusMsg = if (updated.seeds.isNotEmpty()) {
-                "${updated.seeds.size} inspiration(s) chargée(s) depuis les tops Deezer."
+                String.format(java.util.Locale.ROOT, s.onbLoadedFmt, updated.seeds.size)
             } else {
-                "Hors ligne : vous pourrez charger les tops Deezer à l'étape suivante."
+                s.onbOfflineMsg
             }
             isApplyingPack = false
             step = OnboardingStep.SEEDS
@@ -291,7 +293,7 @@ internal fun OnboardingScreen(
         if (isLoadingDefaults) return
         scope.launch {
             isLoadingDefaults = true
-            statusMsg = "Récupération des tops Deezer pour les styles vides..."
+            statusMsg = s.onbFetchingEmpty
             val updated = withContext(Dispatchers.IO) {
                 val seeded = WidgetConfigStore.populateDefaultSeedsForMissingStyles(
                     context = context,
@@ -303,7 +305,7 @@ internal fun OnboardingScreen(
                 YtmGlanceWidget().updateAll(context)
                 seeded
             }
-            statusMsg = "${updated.seeds.size} inspiration(s) au total."
+            statusMsg = String.format(java.util.Locale.ROOT, s.onbTotalFmt, updated.seeds.size)
             isLoadingDefaults = false
         }
     }
@@ -311,7 +313,7 @@ internal fun OnboardingScreen(
     fun runSeedSearch() {
         val q = searchQuery.trim()
         if (q.length < 2) {
-            statusMsg = "Tapez au moins 2 caractères."
+            statusMsg = s.typeMinTwoCharsMsg
             return
         }
         scope.launch {
@@ -319,7 +321,9 @@ internal fun OnboardingScreen(
             statusMsg = null
             searchResults = WidgetConfigStore.searchDeezerTracks(q, limit = 6)
             isSearching = false
-            if (searchResults.isEmpty()) statusMsg = "Aucun résultat pour « $q »."
+            if (searchResults.isEmpty()) {
+                statusMsg = String.format(java.util.Locale.ROOT, s.noDeezerResultsFmt, q)
+            }
         }
     }
 
@@ -346,7 +350,7 @@ internal fun OnboardingScreen(
                             .padding(horizontal = 10.dp, vertical = 5.dp)
                     ) {
                         CmdText(
-                            text = "● ÉTAPE $stepNumber / 4",
+                            text = String.format(java.util.Locale.ROOT, s.stepFmt, stepNumber),
                             color = palette.cmdGreenText,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
@@ -354,32 +358,43 @@ internal fun OnboardingScreen(
                     }
                     Spacer(modifier = Modifier.weight(1f))
                     CmdPillButton(
-                        text = "COMMENT ÇA MARCHE",
+                        text = s.skipBtn,
+                        bg = palette.pill,
+                        fg = palette.textMuted,
+                        height = 28.dp,
+                        horizontalPadding = 9.dp,
+                        fontSize = 9.sp,
+                        onClick = { completeOnboarding() }
+                    )
+                    Spacer(modifier = Modifier.width(5.dp))
+                    LanguageSwitcherButton(
+                        current = currentLanguage,
+                        palette = palette,
+                        height = 28.dp,
+                        onSelect = { AppI18n.setLanguage(context, it) }
+                    )
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        DotMatrixBanner(
+                            text = s.welcomeBanner,
+                            textColor = palette.textPrimary,
+                            preserveAccents = savedConfig.preserveDotAccents,
+                            maxWidthDp = LocalConfiguration.current.screenWidthDp.toFloat() - 150f
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    CmdPillButton(
+                        text = s.howItWorks,
                         bg = palette.pill,
                         fg = palette.cmdGreenText,
-                        height = 28.dp,
+                        height = 26.dp,
                         horizontalPadding = 8.dp,
                         fontSize = 8.sp,
                         onClick = onOpenUserGuide
                     )
-                    Spacer(modifier = Modifier.width(5.dp))
-                    CmdPillButton(
-                        text = "PASSER",
-                        bg = palette.pill,
-                        fg = palette.textMuted,
-                        height = 28.dp,
-                        horizontalPadding = 10.dp,
-                        fontSize = 9.sp,
-                        onClick = { completeOnboarding() }
-                    )
                 }
-                Spacer(modifier = Modifier.height(8.dp))
-                DotMatrixBanner(
-                    text = "BIENVENUE",
-                    textColor = palette.textPrimary,
-                    preserveAccents = savedConfig.preserveDotAccents,
-                    maxWidthDp = LocalConfiguration.current.screenWidthDp.toFloat() - 60f
-                )
                 Spacer(modifier = Modifier.height(4.dp))
                 CmdDottedLine(palette)
                 Spacer(modifier = Modifier.height(6.dp))
@@ -409,14 +424,14 @@ internal fun OnboardingScreen(
                 OnboardingStep.PACKS -> {
                     CmdCard(palette = palette) {
                         CmdText(
-                            text = "1. CHOISISSEZ UN PROFIL DE DÉPART",
+                            text = s.onbStep1Title,
                             color = palette.cmdGreenText,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         CmdText(
-                            text = "Remplace les 5 pastilles et charge les 3 titres les plus écoutés sur Deezer pour chaque style.",
+                            text = s.onbStep1Desc,
                             color = palette.textMuted,
                             fontSize = 9.sp,
                             maxLines = 2
@@ -426,6 +441,13 @@ internal fun OnboardingScreen(
                         ONBOARDING_PACKS.forEachIndexed { idx, pack ->
                             if (idx > 0) Spacer(modifier = Modifier.height(6.dp))
                             val selected = selectedPackId == pack.id
+                            val (packTitle, packSub) = when (pack.id) {
+                                "eclectic" -> s.onbPackEclecticTitle to s.onbPackEclecticSub
+                                "chill" -> s.onbPackChillTitle to s.onbPackChillSub
+                                "club" -> s.onbPackClubTitle to s.onbPackClubSub
+                                "fr" -> s.onbPackFrTitle to s.onbPackFrSub
+                                else -> pack.title to pack.subtitle
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -442,12 +464,12 @@ internal fun OnboardingScreen(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     CmdText(
-                                        text = pack.title,
+                                        text = packTitle,
                                         color = if (selected) palette.cmdGreenText else palette.textPrimary,
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
                                     )
-                                    CmdText(text = pack.subtitle, color = palette.textMuted, fontSize = 9.sp)
+                                    CmdText(text = packSub, color = palette.textMuted, fontSize = 9.sp)
                                 }
                                 CmdText(
                                     text = if (selected) "●" else "○",
@@ -475,7 +497,7 @@ internal fun OnboardingScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             CmdText(
-                                text = "GARDER LA CONFIG ACTUELLE",
+                                text = s.onbKeepCurrent,
                                 color = if (keepCurrent) palette.cmdGreenText else palette.textMuted,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold,
@@ -490,7 +512,7 @@ internal fun OnboardingScreen(
 
                         Spacer(modifier = Modifier.height(10.dp))
                         CmdPillButton(
-                            text = if (isApplyingPack) "CHARGEMENT TOPS DEEZER..." else "SUIVANT →",
+                            text = if (isApplyingPack) s.onbLoadingTopsBtn else s.nextBtn,
                             bg = palette.cmdGreen,
                             fg = Color.Black,
                             modifier = Modifier.fillMaxWidth(),
@@ -500,7 +522,7 @@ internal fun OnboardingScreen(
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         CmdPillButton(
-                            text = "↺ RESTAURER MA CONFIG (JSON)",
+                            text = s.onbRestoreJsonBtn,
                             bg = palette.pill,
                             fg = palette.cmdGreenText,
                             modifier = Modifier.fillMaxWidth(),
@@ -519,14 +541,14 @@ internal fun OnboardingScreen(
 
                     CmdCard(palette = palette) {
                         CmdText(
-                            text = "2. INSPIRATIONS DE DÉPART (${savedConfig.seeds.size})",
+                            text = String.format(java.util.Locale.ROOT, s.onbStep2TitleFmt, savedConfig.seeds.size),
                             color = palette.cmdGreenText,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Spacer(modifier = Modifier.height(3.dp))
                         CmdText(
-                            text = "Les tops Deezer ont été ajoutés pour chaque style. Ajustez la sélection si besoin.",
+                            text = s.onbStep2Desc,
                             color = palette.textMuted,
                             fontSize = 9.sp,
                             maxLines = 2
@@ -535,7 +557,7 @@ internal fun OnboardingScreen(
                         if (missingStylesCount > 0) {
                             Spacer(modifier = Modifier.height(7.dp))
                             CmdPillButton(
-                                text = if (isLoadingDefaults) "CHARGEMENT..." else "↻ CHARGER LES TOPS DEEZER ($missingStylesCount STYLE(S))",
+                                text = if (isLoadingDefaults) s.loadingShort else String.format(java.util.Locale.ROOT, s.onbFillTopsFmt, missingStylesCount),
                                 bg = palette.pill,
                                 fg = palette.cmdGreenText,
                                 modifier = Modifier.fillMaxWidth(),
@@ -553,7 +575,7 @@ internal fun OnboardingScreen(
                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                         ) {
                             CmdPillButton(
-                                text = "AUTO",
+                                text = s.autoLabel,
                                 bg = if (targetStyleId == null) palette.cmdGreen else palette.pill,
                                 fg = if (targetStyleId == null) Color.Black else palette.textMuted,
                                 height = 26.dp,
@@ -583,7 +605,7 @@ internal fun OnboardingScreen(
                         ) {
                             CmdTextInput(
                                 value = searchQuery,
-                                placeholder = "Artiste ou titre...",
+                                placeholder = s.searchTrackPlaceholder,
                                 palette = palette,
                                 modifier = Modifier.weight(1f),
                                 imeAction = ImeAction.Search,
@@ -629,7 +651,7 @@ internal fun OnboardingScreen(
                                         fontSize = 13.sp,
                                         onClick = {
                                             if (!saved && !WidgetConfigStore.canAddSeedForStyle(savedConfig, targetStyleId)) {
-                                                statusMsg = "Limite de ${WidgetConfigStore.MAX_SEEDS_PER_STYLE} inspirations atteinte."
+                                                statusMsg = String.format(java.util.Locale.ROOT, s.onbLimitReachedFmt, WidgetConfigStore.MAX_SEEDS_PER_STYLE)
                                                 return@CmdPillButton
                                             }
                                             scope.launch {
@@ -722,7 +744,7 @@ internal fun OnboardingScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             CmdPillButton(
-                                text = "← RETOUR",
+                                text = s.backBtn,
                                 bg = palette.pill,
                                 fg = palette.textMuted,
                                 modifier = Modifier.weight(1f),
@@ -734,7 +756,7 @@ internal fun OnboardingScreen(
                                 }
                             )
                             CmdPillButton(
-                                text = "SUIVANT →",
+                                text = s.nextBtn,
                                 bg = palette.cmdGreen,
                                 fg = Color.Black,
                                 modifier = Modifier.weight(1f),
@@ -759,7 +781,7 @@ internal fun OnboardingScreen(
 
                 OnboardingStep.PERMISSIONS -> {
                     CmdCard(palette = palette) {
-                        CmdText(text = "3. AUTORISATIONS RECOMMANDÉES", color = palette.cmdGreenText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        CmdText(text = s.onbStep3Title, color = palette.cmdGreenText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(8.dp))
 
                         Column(
@@ -771,20 +793,20 @@ internal fun OnboardingScreen(
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             CmdText(
-                                text = if (listenerEnabled) "● ACCÈS NOTIFICATIONS : ACTIF" else "● ACCÈS NOTIFICATIONS : REQUIS",
+                                text = if (listenerEnabled) s.onbNotifActive else s.onbNotifRequired,
                                 color = if (listenerEnabled) palette.cmdGreenText else palette.danger,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             CmdText(
-                                text = "Lit le titre en cours et autorise le contrôle de la session YouTube Music (selon la version et l'abonnement YT Music, l'app peut tout de même s'ouvrir si elle refuse la lecture en arrière-plan).",
+                                text = s.onbNotifDesc,
                                 color = palette.textMuted,
                                 fontSize = 9.sp,
                                 maxLines = 4
                             )
                             if (!listenerEnabled) {
                                 CmdPillButton(
-                                    text = "ACTIVER DANS LES RÉGLAGES",
+                                    text = s.onbEnableSettingsBtn,
                                     bg = palette.cmdGreen,
                                     fg = Color.Black,
                                     modifier = Modifier.fillMaxWidth(),
@@ -810,20 +832,20 @@ internal fun OnboardingScreen(
                             verticalArrangement = Arrangement.spacedBy(5.dp)
                         ) {
                             CmdText(
-                                text = if (batteryOk) "● BATTERIE : NON RESTREINTE" else "● BATTERIE : RECOMMANDÉ",
+                                text = if (batteryOk) s.onbBatteryUnrestricted else s.onbBatteryRecommended,
                                 color = if (batteryOk) palette.cmdGreenText else palette.textPrimary,
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             CmdText(
-                                text = "Évite que Samsung, Xiaomi ou Pixel ne coupent la mise à jour du widget en arrière-plan.",
+                                text = s.onbBatteryDesc,
                                 color = palette.textMuted,
                                 fontSize = 9.sp,
                                 maxLines = 3
                             )
                             if (!batteryOk) {
                                 CmdPillButton(
-                                    text = "AUTORISER L'ARRIÈRE-PLAN",
+                                    text = s.onbAllowBgBtn,
                                     bg = palette.cardSurface,
                                     fg = palette.textPrimary,
                                     modifier = Modifier.fillMaxWidth(),
@@ -837,7 +859,7 @@ internal fun OnboardingScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             CmdPillButton(
-                                text = "← RETOUR",
+                                text = s.backBtn,
                                 bg = palette.pill,
                                 fg = palette.textMuted,
                                 modifier = Modifier.weight(1f),
@@ -846,7 +868,7 @@ internal fun OnboardingScreen(
                                 onClick = { step = OnboardingStep.SEEDS }
                             )
                             CmdPillButton(
-                                text = "SUIVANT →",
+                                text = s.nextBtn,
                                 bg = palette.cmdGreen,
                                 fg = Color.Black,
                                 modifier = Modifier.weight(1f),
@@ -860,25 +882,25 @@ internal fun OnboardingScreen(
 
                 OnboardingStep.PIN -> {
                     CmdCard(palette = palette) {
-                        CmdText(text = "4. AJOUTER LE WIDGET", color = palette.cmdGreenText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        CmdText(text = s.onbStep4Title, color = palette.cmdGreenText, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         Spacer(modifier = Modifier.height(4.dp))
                         if (!listenerEnabled) {
                             CmdText(
-                                text = "● ACCÈS AUX NOTIFICATIONS REQUIS",
+                                text = s.notifRequiredTitle,
                                 color = palette.danger,
                                 fontSize = 9.sp,
                                 fontWeight = FontWeight.Bold
                             )
                             Spacer(modifier = Modifier.height(3.dp))
                             CmdText(
-                                text = "L'ajout du widget est bloqué tant que l'accès aux notifications n'est pas activé.",
+                                text = s.onbPinBlockedDesc,
                                 color = palette.textMuted,
                                 fontSize = 9.sp,
                                 maxLines = 3
                             )
                             Spacer(modifier = Modifier.height(10.dp))
                             CmdPillButton(
-                                text = "ACTIVER DANS LES RÉGLAGES",
+                                text = s.onbEnableSettingsBtn,
                                 bg = palette.cmdGreen,
                                 fg = Color.Black,
                                 modifier = Modifier.fillMaxWidth(),
@@ -892,11 +914,7 @@ internal fun OnboardingScreen(
                             )
                         } else {
                             CmdText(
-                                text = if (canPin) {
-                                    "Épinglez directement le widget sur votre écran d'accueil. Ensuite, lancez YT Music une première fois : les clics suivants piloteront la session en arrière-plan lorsque YT Music l'autorise."
-                                } else {
-                                    "Appui long sur votre écran d'accueil → Widgets → CTRL_MUSIC pour placer le widget."
-                                },
+                                text = if (canPin) s.onbPinReadyDesc else s.onbPinManualDesc,
                                 color = palette.textMuted,
                                 fontSize = 9.sp,
                                 maxLines = 4
@@ -905,7 +923,7 @@ internal fun OnboardingScreen(
                             Spacer(modifier = Modifier.height(10.dp))
                             if (canPin) {
                                 CmdPillButton(
-                                    text = "+ ÉPINGLER LE WIDGET SUR L'ACCUEIL",
+                                    text = s.onbPinBtn,
                                     bg = palette.cmdGreen,
                                     fg = Color.Black,
                                     modifier = Modifier.fillMaxWidth(),
@@ -914,7 +932,7 @@ internal fun OnboardingScreen(
                                     onClick = {
                                         if (!isNotificationListenerEnabled(context)) {
                                             listenerEnabled = false
-                                            pinFeedback = "Accès aux notifications requis avant d'ajouter le widget."
+                                            pinFeedback = s.onbPinNotifNeeded
                                             return@CmdPillButton
                                         }
                                         scope.launch {
@@ -924,11 +942,7 @@ internal fun OnboardingScreen(
                                                     preview = YtmGlanceWidget()
                                                 )
                                             }.getOrDefault(false)
-                                            pinFeedback = if (ok) {
-                                                "Demande envoyée au launcher."
-                                            } else {
-                                                "Non supporté par ce launcher : ajoutez le widget via un appui long sur l'accueil."
-                                            }
+                                            pinFeedback = if (ok) s.onbPinSent else s.onbPinUnsupported
                                         }
                                     }
                                 )
@@ -943,7 +957,7 @@ internal fun OnboardingScreen(
                         Spacer(modifier = Modifier.height(10.dp))
                         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             CmdPillButton(
-                                text = "← RETOUR",
+                                text = s.backBtn,
                                 bg = palette.pill,
                                 fg = palette.textMuted,
                                 modifier = Modifier.weight(1f),
@@ -952,7 +966,7 @@ internal fun OnboardingScreen(
                                 onClick = { step = OnboardingStep.PERMISSIONS }
                             )
                             CmdPillButton(
-                                text = "TERMINER ✓",
+                                text = s.finishBtn,
                                 bg = palette.cmdGreen,
                                 fg = Color.Black,
                                 modifier = Modifier.weight(1f),

@@ -24,10 +24,12 @@ data class BackupFolderStatus(
 ) {
     val isConfigured: Boolean get() = treeUri != null
 
-    fun formattedLastSync(): String {
-        if (lastSyncedAtMs <= 0L) return "Jamais synchronisé"
+    fun formattedLastSync(strings: AppStrings? = null): String {
+        if (lastSyncedAtMs <= 0L) return strings?.neverSynced ?: "Jamais synchronisé"
         val fmt = SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE)
-        return "Sauvegardé le ${fmt.format(Date(lastSyncedAtMs))}"
+        val dateText = fmt.format(Date(lastSyncedAtMs))
+        return strings?.let { String.format(Locale.ROOT, it.savedOnFmt, dateText) }
+            ?: "Sauvegardé le $dateText"
     }
 }
 

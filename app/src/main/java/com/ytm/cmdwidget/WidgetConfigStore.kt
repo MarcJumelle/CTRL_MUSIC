@@ -997,7 +997,7 @@ object WidgetConfigStore {
         })
     }
 
-    private fun parseConfig(obj: JSONObject): WidgetConfig {
+    internal fun parseConfig(obj: JSONObject): WidgetConfig {
         val stylesArr = obj.optJSONArray("styles")
         val styles = if (stylesArr != null && stylesArr.length() > 0) {
             buildList {

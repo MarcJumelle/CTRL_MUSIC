@@ -51,6 +51,7 @@ internal fun UserGuideDialog(
     onDismiss: () -> Unit
 ) {
     val context = LocalContext.current
+    val s = LocalAppStrings.current
     val guideHtml by produceState<String?>(initialValue = null, context) {
         value = withContext(Dispatchers.IO) {
             runCatching {
@@ -88,7 +89,7 @@ internal fun UserGuideDialog(
                         .padding(horizontal = 10.dp, vertical = 5.dp)
                 ) {
                     CmdText(
-                        text = "● COMMENT ÇA MARCHE",
+                        text = "● ${s.howItWorks}",
                         color = palette.cmdGreenText,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold
@@ -96,7 +97,7 @@ internal fun UserGuideDialog(
                 }
                 Spacer(modifier = Modifier.weight(1f))
                 CmdPillButton(
-                    text = "FERMER ✕",
+                    text = s.guideCloseBtn,
                     bg = palette.pill,
                     fg = palette.textPrimary,
                     height = 30.dp,
@@ -119,7 +120,7 @@ internal fun UserGuideDialog(
                     contentAlignment = Alignment.Center
                 ) {
                     CmdText(
-                        text = "Chargement du guide...",
+                        text = s.guideLoading,
                         color = palette.textMuted,
                         fontSize = 11.sp
                     )
@@ -182,6 +183,7 @@ internal fun UserGuidePromptDialog(
     onOpenGuide: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(
@@ -204,7 +206,7 @@ internal fun UserGuidePromptDialog(
                     .padding(horizontal = 10.dp, vertical = 4.dp)
             ) {
                 CmdText(
-                    text = "● NOUVELLE INSTALLATION",
+                    text = s.guidePromptBadge,
                     color = palette.cmdGreenText,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold
@@ -212,14 +214,14 @@ internal fun UserGuidePromptDialog(
             }
             Spacer(modifier = Modifier.height(10.dp))
             CmdText(
-                text = "Consulter le guide utilisateur ?",
+                text = s.guidePromptTitle,
                 color = palette.textPrimary,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(6.dp))
             CmdText(
-                text = "Découvrez en 2 minutes comment ajouter le widget, choisir vos styles et régler vos Inspirations. Le guide reste disponible hors-ligne à tout moment via le bouton « Comment ça marche ».",
+                text = s.guidePromptDesc,
                 color = palette.textMuted,
                 fontSize = 10.sp,
                 maxLines = 4
@@ -230,7 +232,7 @@ internal fun UserGuidePromptDialog(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 CmdPillButton(
-                    text = "PLUS TARD",
+                    text = s.guidePromptLater,
                     bg = palette.pill,
                     fg = palette.textMuted,
                     modifier = Modifier.weight(1f),
@@ -239,7 +241,7 @@ internal fun UserGuidePromptDialog(
                     onClick = onDismiss
                 )
                 CmdPillButton(
-                    text = "OUVRIR LE GUIDE",
+                    text = s.guidePromptOpen,
                     bg = palette.cmdGreen,
                     fg = Color.Black,
                     modifier = Modifier.weight(1.35f),

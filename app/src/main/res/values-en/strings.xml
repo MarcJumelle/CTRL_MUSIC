@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">CTRL_MUSIC</string>
+    <string name="widget_description">Nothing OS / CMD-style music controller widget with quick genres and suggestions (4x2 compact or 4x3 full).</string>
+    <string name="preview_style">● METAL</string>
+    <string name="preview_title">MASTER OF PUPPETS</string>
+    <string name="preview_artist">Metallica</string>
+    <string name="preview_prev">&lt;&lt;</string>
+    <string name="preview_pause">PAUSE</string>
+    <string name="preview_next">&gt;&gt;</string>
+    <string name="preview_refresh">↻</string>
+    <string name="preview_chip_metal">METAL</string>
+    <string name="preview_chip_rock">ROCK</string>
+    <string name="preview_chip_jazz">JAZZ</string>
+    <string name="preview_chip_electro">ELECTRO</string>
+    <string name="preview_chip_fr">FR</string>
+    <string name="preview_play_glyph">▶</string>
+</resources>

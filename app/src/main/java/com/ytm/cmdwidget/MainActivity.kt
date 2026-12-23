@@ -42,6 +42,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -86,6 +87,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 
 /**
  * Interface principale Jetpack Compose de CTRL_MUSIC structurée en 4 onglets :
@@ -159,15 +161,15 @@ internal data class CmdPalette(
     val danger: Color = Color(0xFFE06C75)
 )
 
-private suspend fun pinCtrlMusicWidget(context: Context): String {
+private suspend fun pinCtrlMusicWidget(context: Context, s: AppStrings): String {
     if (!isNotificationListenerEnabled(context)) {
-        return "Active d'abord l'accès aux notifications (onglet SYST.) avant d'ajouter le widget."
+        return s.needNotifFirstMsg
     }
     val supported = runCatching {
         AppWidgetManager.getInstance(context).isRequestPinAppWidgetSupported
     }.getOrDefault(false)
     if (!supported) {
-        return "Non supporté par ce launcher : fais un appui long sur l'accueil → Widgets → CTRL_MUSIC."
+        return s.pinUnsupportedMsg
     }
     val ok = runCatching {
         GlanceAppWidgetManager(context).requestPinGlanceAppWidget(
@@ -175,11 +177,7 @@ private suspend fun pinCtrlMusicWidget(context: Context): String {
             preview = YtmGlanceWidget()
         )
     }.getOrDefault(false)
-    return if (ok) {
-        "Demande d'ajout du widget envoyée au launcher."
-    } else {
-        "Ajout impossible : fais un appui long sur l'accueil → Widgets → CTRL_MUSIC."
-    }
+    return if (ok) s.pinRequestedMsg else s.pinFailedMsg
 }
 
 internal fun isNotificationListenerEnabled(context: Context): Boolean {
@@ -220,6 +218,8 @@ private fun CmdConfigApp() {
     val scope = rememberCoroutineScope()
 
     val savedConfig by WidgetConfigStore.observe(context).collectAsState()
+    val currentLanguage by AppI18n.observe(context).collectAsState()
+    val s = remember(currentLanguage) { AppI18n.strings(currentLanguage) }
     var activeTab by remember { mutableStateOf(ConfigTab.GENRES) }
     var configVersion by remember { mutableIntStateOf(0) }
     var statusMessage by remember { mutableStateOf<String?>(null) }
@@ -277,7 +277,7 @@ private fun CmdConfigApp() {
                         }
                     }.isSuccess
                 }
-                statusMessage = if (ok) "Sauvegarde complète JSON exportée." else "Échec de l'export JSON."
+                statusMessage = if (ok) s.backupExportedMsg else s.backupExportFailedMsg
             }
         }
     }
@@ -292,8 +292,8 @@ private fun CmdConfigApp() {
                         val raw = context.contentResolver.openInputStream(uri)?.use { stream ->
                             SecurityUtils.readBytesWithLimit(stream, 2 * 1024 * 1024)
                                 ?.toString(Charsets.UTF_8)
-                                ?: error("Fichier trop volumineux (max 2 Mo)")
-                        } ?: error("Fichier vide")
+                                ?: error(s.backupFileTooLargeMsg)
+                        } ?: error(s.backupFileEmptyMsg)
                         val imported = BackupSyncManager.importFullBackupJson(context, raw).getOrThrow()
                         YtmGlanceWidget().updateAll(context)
                         SuggestionsWorker.enqueue(
@@ -307,9 +307,9 @@ private fun CmdConfigApp() {
                     showOnboarding = false
                     configVersion++
                     reloadNowPlaying()
-                    statusMessage = "Config complète restaurée et synchronisée."
+                    statusMessage = s.backupRestoredMsg
                 } else {
-                    statusMessage = "JSON invalide : import annulé."
+                    statusMessage = s.backupInvalidJsonMsg
                 }
             }
         }
@@ -329,9 +329,9 @@ private fun CmdConfigApp() {
                 }
                 backupStatus = BackupSyncManager.getStatus(context)
                 statusMessage = if (ok) {
-                    "Sauvegarde auto activée (${BackupSyncManager.BACKUP_FILE_NAME})."
+                    String.format(Locale.ROOT, s.backupAutoEnabledFmt, BackupSyncManager.BACKUP_FILE_NAME)
                 } else {
-                    "Impossible d'écrire dans ce dossier."
+                    s.backupWriteFailedMsg
                 }
             }
         }
@@ -359,181 +359,199 @@ private fun CmdConfigApp() {
         }
     }
 
-    if (showOnboarding) {
-        OnboardingScreen(
-            savedConfig = savedConfig,
-            palette = palette,
-            onFinished = {
-                showOnboarding = false
-                configVersion++
-                reloadNowPlaying()
-            },
-            onRestoreBackup = {
-                importLauncher.launch(
-                    arrayOf("application/json", "text/plain", "application/octet-stream")
-                )
-            },
-            onOpenUserGuide = { showUserGuide = true }
-        )
-    } else {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(palette.rootBg)
-        ) {
-            Column(
+    CompositionLocalProvider(
+        LocalAppLanguage provides currentLanguage,
+        LocalAppStrings provides s
+    ) {
+        if (showOnboarding) {
+            OnboardingScreen(
+                savedConfig = savedConfig,
+                palette = palette,
+                onFinished = {
+                    showOnboarding = false
+                    configVersion++
+                    reloadNowPlaying()
+                },
+                onRestoreBackup = {
+                    importLauncher.launch(
+                        arrayOf("application/json", "text/plain", "application/octet-stream")
+                    )
+                },
+                onOpenUserGuide = { showUserGuide = true }
+            )
+        } else {
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .statusBarsPadding()
-                    .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 10.dp)
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                    .background(palette.rootBg)
             ) {
-                CmdCard(palette = palette) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(palette.pill)
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            val suffix = if (isSyncing) " ..." else ""
-                            CmdText(
-                                text = "● CTRL_MUSIC CONFIG$suffix",
-                                color = palette.cmdGreenText,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Spacer(modifier = Modifier.weight(1f))
-                        CmdPillButton(
-                            text = if (listenerEnabled) "+ WIDGET" else "WIDGET 🔒",
-                            bg = if (listenerEnabled) palette.cmdGreen else palette.pill,
-                            fg = if (listenerEnabled) Color.Black else palette.textMuted,
-                            height = 30.dp,
-                            horizontalPadding = 10.dp,
-                            fontSize = 9.sp,
-                            onClick = {
-                                if (!listenerEnabled) {
-                                    activeTab = ConfigTab.SYSTEM
-                                    statusMessage = "Active d'abord l'accès aux notifications pour ajouter le widget."
-                                } else {
-                                    scope.launch {
-                                        statusMessage = pinCtrlMusicWidget(context)
-                                    }
-                                }
-                            }
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        CmdPillButton(
-                            text = "↻ SYNC",
-                            bg = palette.pill,
-                            fg = if (isSyncing) palette.textMuted else palette.cmdGreenText,
-                            height = 30.dp,
-                            horizontalPadding = 10.dp,
-                            fontSize = 9.sp,
-                            onClick = {
-                                triggerGlobalSync(forceNetwork = true, message = "Synchronisation envoyée au widget.")
-                            }
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    DotMatrixBanner(
-                        text = "CTRL_MUSIC",
-                        textColor = palette.textPrimary,
-                        preserveAccents = savedConfig.preserveDotAccents,
-                        maxWidthDp = LocalConfiguration.current.screenWidthDp.toFloat() - 60f,
-                        showOffDots = savedConfig.showOffDots,
-                        dotDensity = savedConfig.dotDensity
-                    )
-
-                    Spacer(modifier = Modifier.height(3.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        CmdText(
-                            text = "Genres, inspirations & rendu dot-matrix",
-                            color = palette.textMuted,
-                            fontSize = 10.sp,
-                            modifier = Modifier.weight(1f)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        CmdPillButton(
-                            text = "COMMENT ÇA MARCHE",
-                            bg = palette.pill,
-                            fg = palette.cmdGreenText,
-                            height = 24.dp,
-                            horizontalPadding = 8.dp,
-                            fontSize = 8.sp,
-                            onClick = { showUserGuide = true }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(4.dp))
-                    CmdDottedLine(palette)
-                    Spacer(modifier = Modifier.height(6.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        ConfigTab.values().forEach { tab ->
-                            val selected = tab == activeTab
-                            val tabWeight = when (tab) {
-                                ConfigTab.SEEDS -> 1.45f
-                                ConfigTab.SYSTEM -> 0.85f
-                                else -> 1f
-                            }
-                            CmdPillButton(
-                                text = tab.label,
-                                bg = if (selected) palette.cmdGreen else palette.pill,
-                                fg = if (selected) Color.Black else palette.textMuted,
-                                modifier = Modifier.weight(tabWeight),
-                                height = 32.dp,
-                                horizontalPadding = 2.dp,
-                                fontSize = 9.sp,
-                                onClick = {
-                                    activeTab = tab
-                                    statusMessage = null
-                                    if (tab == ConfigTab.SYSTEM) reloadNowPlaying()
-                                }
-                            )
-                        }
-                    }
-                }
-
-                if (statusMessage != null) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .statusBarsPadding()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 10.dp)
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     CmdCard(palette = palette) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(palette.pill)
+                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                            ) {
+                                val suffix = if (isSyncing) " ..." else ""
+                                CmdText(
+                                    text = "${s.appBadge}$suffix",
+                                    color = palette.cmdGreenText,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Spacer(modifier = Modifier.weight(1f))
+                            CmdPillButton(
+                                text = if (listenerEnabled) s.addWidgetShort else s.widgetLockedShort,
+                                bg = if (listenerEnabled) palette.cmdGreen else palette.pill,
+                                fg = if (listenerEnabled) Color.Black else palette.textMuted,
+                                height = 28.dp,
+                                horizontalPadding = 8.dp,
+                                fontSize = 8.sp,
+                                onClick = {
+                                    if (!listenerEnabled) {
+                                        activeTab = ConfigTab.SYSTEM
+                                        statusMessage = s.needNotifToPinMsg
+                                    } else {
+                                        scope.launch {
+                                            statusMessage = pinCtrlMusicWidget(context, s)
+                                        }
+                                    }
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            CmdPillButton(
+                                text = s.syncBtn,
+                                bg = palette.pill,
+                                fg = if (isSyncing) palette.textMuted else palette.cmdGreenText,
+                                width = 30.dp,
+                                height = 28.dp,
+                                horizontalPadding = 4.dp,
+                                fontSize = 11.sp,
+                                onClick = {
+                                    triggerGlobalSync(forceNetwork = true, message = s.syncSentMsg)
+                                }
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            LanguageSwitcherButton(
+                                current = currentLanguage,
+                                palette = palette,
+                                height = 28.dp,
+                                onSelect = { AppI18n.setLanguage(context, it) }
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        DotMatrixBanner(
+                            text = "CTRL_MUSIC",
+                            textColor = palette.textPrimary,
+                            preserveAccents = savedConfig.preserveDotAccents,
+                            maxWidthDp = LocalConfiguration.current.screenWidthDp.toFloat() - 60f,
+                            showOffDots = savedConfig.showOffDots,
+                            dotDensity = savedConfig.dotDensity
+                        )
+
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
                             CmdText(
-                                text = "● $statusMessage",
-                                color = palette.cmdGreenText,
+                                text = s.subtitle,
+                                color = palette.textMuted,
                                 fontSize = 10.sp,
-                                modifier = Modifier.weight(1f),
-                                maxLines = 2
+                                modifier = Modifier.weight(1f)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             CmdPillButton(
-                                text = "OK",
+                                text = s.howItWorks,
                                 bg = palette.pill,
-                                fg = palette.textMuted,
-                                height = 26.dp,
-                                horizontalPadding = 10.dp,
-                                fontSize = 9.sp,
-                                onClick = { statusMessage = null }
+                                fg = palette.cmdGreenText,
+                                height = 24.dp,
+                                horizontalPadding = 8.dp,
+                                fontSize = 8.sp,
+                                onClick = { showUserGuide = true }
                             )
                         }
+                        Spacer(modifier = Modifier.height(4.dp))
+                        CmdDottedLine(palette)
+                        Spacer(modifier = Modifier.height(6.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            ConfigTab.values().forEach { tab ->
+                                val selected = tab == activeTab
+                                val tabWeight = when (tab) {
+                                    ConfigTab.SEEDS -> 1.45f
+                                    ConfigTab.SYSTEM -> 0.85f
+                                    else -> 1f
+                                }
+                                val tabLabel = when (tab) {
+                                    ConfigTab.GENRES -> s.tabGenres
+                                    ConfigTab.SEEDS -> s.tabInspirations
+                                    ConfigTab.THEMES -> s.tabThemes
+                                    ConfigTab.SYSTEM -> s.tabSystem
+                                }
+                                CmdPillButton(
+                                    text = tabLabel,
+                                    bg = if (selected) palette.cmdGreen else palette.pill,
+                                    fg = if (selected) Color.Black else palette.textMuted,
+                                    modifier = Modifier.weight(tabWeight),
+                                    height = 32.dp,
+                                    horizontalPadding = 2.dp,
+                                    fontSize = 9.sp,
+                                    onClick = {
+                                        activeTab = tab
+                                        statusMessage = null
+                                        if (tab == ConfigTab.SYSTEM) reloadNowPlaying()
+                                    }
+                                )
+                            }
+                        }
                     }
-                }
+
+                    if (statusMessage != null) {
+                        CmdCard(palette = palette) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                CmdText(
+                                    text = "● $statusMessage",
+                                    color = palette.cmdGreenText,
+                                    fontSize = 10.sp,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 2
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                CmdPillButton(
+                                    text = s.ok,
+                                    bg = palette.pill,
+                                    fg = palette.textMuted,
+                                    height = 26.dp,
+                                    horizontalPadding = 10.dp,
+                                    fontSize = 9.sp,
+                                    onClick = { statusMessage = null }
+                                )
+                            }
+                        }
+                    }
 
                 when (activeTab) {
                     ConfigTab.GENRES -> GenresTabContent(
@@ -571,7 +589,8 @@ private fun CmdConfigApp() {
                                 }
                                 if (msg != null) {
                                     val count = saved.enabledStyles().size
-                                    statusMessage = "$msg ($count actif${if (count > 1) "s" else ""})"
+                                    val plural = if (count > 1 && currentLanguage in setOf(AppLanguage.FR, AppLanguage.ES)) "s" else ""
+                                    statusMessage = String.format(Locale.ROOT, s.activeStylesCountFmt, msg, count, plural)
                                 }
                             }
                         },
@@ -625,7 +644,7 @@ private fun CmdConfigApp() {
                             val json = WidgetConfigStore.exportCompactQrJson(savedConfig)
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                             cm?.setPrimaryClip(ClipData.newPlainText("CTRL_MUSIC config", json))
-                            statusMessage = "Config JSON copiée dans le presse-papiers."
+                            statusMessage = s.clipboardCopiedMsg
                         },
                         onPasteConfigJson = {
                             val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
@@ -636,7 +655,7 @@ private fun CmdConfigApp() {
                                 ?.toString()
                                 ?.trim()
                             if (pasted.isNullOrBlank()) {
-                                statusMessage = "Presse-papiers vide."
+                                statusMessage = s.clipboardEmptyMsg
                             } else {
                                 scope.launch {
                                     val res = withContext(Dispatchers.IO) {
@@ -649,9 +668,9 @@ private fun CmdConfigApp() {
                                     if (res.isSuccess) {
                                         configVersion++
                                         reloadNowPlaying()
-                                        statusMessage = "Config collée et appliquée."
+                                        statusMessage = s.clipboardAppliedMsg
                                     } else {
-                                        statusMessage = "JSON invalide dans le presse-papiers."
+                                        statusMessage = s.clipboardInvalidMsg
                                     }
                                 }
                             }
@@ -680,9 +699,9 @@ private fun CmdConfigApp() {
                                 val ok = withContext(Dispatchers.IO) { BackupSyncManager.syncNow(context) }
                                 backupStatus = BackupSyncManager.getStatus(context)
                                 statusMessage = if (ok) {
-                                    "Miroir ${BackupSyncManager.BACKUP_FILE_NAME} mis à jour."
+                                    String.format(Locale.ROOT, s.mirrorUpdatedFmt, BackupSyncManager.BACKUP_FILE_NAME)
                                 } else {
-                                    "Échec d'écriture dans le dossier choisi."
+                                    s.backupWriteFailedMsg
                                 }
                             }
                         },
@@ -701,16 +720,16 @@ private fun CmdConfigApp() {
                                 if (res.isSuccess) {
                                     configVersion++
                                     reloadNowPlaying()
-                                    statusMessage = "Config restaurée depuis ${BackupSyncManager.BACKUP_FILE_NAME}."
+                                    statusMessage = String.format(Locale.ROOT, s.mirrorRestoredFmt, BackupSyncManager.BACKUP_FILE_NAME)
                                 } else {
-                                    statusMessage = res.exceptionOrNull()?.message ?: "Échec de la restauration."
+                                    statusMessage = res.exceptionOrNull()?.message ?: s.restoreFailedMsg
                                 }
                             }
                         },
                         onClearBackupFolder = {
                             BackupSyncManager.clearBackupFolder(context)
                             backupStatus = BackupSyncManager.getStatus(context)
-                            statusMessage = "Dossier miroir retiré."
+                            statusMessage = s.mirrorRemovedMsg
                         },
                         onUpdatePlayerSource = { mode, allowed, msg ->
                             scope.launch {
@@ -736,12 +755,12 @@ private fun CmdConfigApp() {
                                     MusicRepository.closeServicePicker()
                                     YtmGlanceWidget().updateAll(context)
                                 }
-                                statusMessage = "Lecture des recommandations sur $label."
+                                statusMessage = String.format(Locale.ROOT, s.launchServiceChangedFmt, label)
                             }
                         },
                         onReschedulePeriodic = {
                             SuggestionsWorker.schedulePeriodic(context)
-                            statusMessage = "Sync auto 6h active (4G/5G/Wi-Fi)."
+                            statusMessage = s.periodicSyncActiveMsg
                         },
                         onToggleAccents = { enabled ->
                             scope.launch {
@@ -749,16 +768,12 @@ private fun CmdConfigApp() {
                                     WidgetConfigStore.save(context, savedConfig.copy(preserveDotAccents = enabled))
                                     YtmGlanceWidget().updateAll(context)
                                 }
-                                statusMessage = if (enabled) {
-                                    "Accents dot-matrix activés (É, È, Ç)."
-                                } else {
-                                    "Mode ASCII activé (E, C)."
-                                }
+                                statusMessage = if (enabled) s.accentsOnMsg else s.accentsOffMsg
                             }
                         },
                         onPinWidget = {
                             scope.launch {
-                                statusMessage = pinCtrlMusicWidget(context)
+                                statusMessage = pinCtrlMusicWidget(context, s)
                             }
                         },
                         onExportJson = { exportLauncher.launch("ctrl_music_config.json") },
@@ -781,7 +796,7 @@ private fun CmdConfigApp() {
                                     )
                                 }
                                 configVersion++
-                                statusMessage = "Configuration réinitialisée par défaut."
+                                statusMessage = s.configResetMsg
                             }
                         },
                         onOpenOnboarding = { showOnboarding = true },
@@ -794,26 +809,27 @@ private fun CmdConfigApp() {
         }
     }
 
-    if (showUserGuidePrompt && !showUserGuide) {
-        UserGuidePromptDialog(
-            palette = palette,
-            onOpenGuide = {
-                OnboardingPrefs.markUserGuidePrompted(context)
-                showUserGuidePrompt = false
-                showUserGuide = true
-            },
-            onDismiss = {
-                OnboardingPrefs.markUserGuidePrompted(context)
-                showUserGuidePrompt = false
-            }
-        )
-    }
+        if (showUserGuidePrompt && !showUserGuide) {
+            UserGuidePromptDialog(
+                palette = palette,
+                onOpenGuide = {
+                    OnboardingPrefs.markUserGuidePrompted(context)
+                    showUserGuidePrompt = false
+                    showUserGuide = true
+                },
+                onDismiss = {
+                    OnboardingPrefs.markUserGuidePrompted(context)
+                    showUserGuidePrompt = false
+                }
+            )
+        }
 
-    if (showUserGuide) {
-        UserGuideDialog(
-            palette = palette,
-            onDismiss = { showUserGuide = false }
-        )
+        if (showUserGuide) {
+            UserGuideDialog(
+                palette = palette,
+                onDismiss = { showUserGuide = false }
+            )
+        }
     }
 }
 
@@ -825,6 +841,7 @@ private fun GenresTabContent(
     onSaveStyles: (List<StyleConfig>, List<String>, String?) -> Unit,
     onError: (String) -> Unit
 ) {
+    val s = LocalAppStrings.current
     var draftStyles by remember(configVersion) { mutableStateOf(savedConfig.styles) }
     var expandedId by remember { mutableStateOf<String?>(null) }
     var pendingDeleteId by remember { mutableStateOf<String?>(null) }
@@ -879,7 +896,7 @@ private fun GenresTabContent(
         ?: enabledPreview.firstOrNull()
 
     CmdCard(palette = palette) {
-        CmdText(text = "APERÇU WIDGET", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.widgetPreview, color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(6.dp))
         Box(
             modifier = Modifier
@@ -917,14 +934,14 @@ private fun GenresTabContent(
     CmdCard(palette = palette) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             CmdText(
-                text = "ACTIFS : ${enabledPreview.size} / ${WidgetConfigStore.MAX_ACTIVE_STYLES}",
+                text = String.format(Locale.ROOT, s.activeCountFmt, enabledPreview.size, WidgetConfigStore.MAX_ACTIVE_STYLES),
                 color = palette.cmdGreenText,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
             CmdPillButton(
-                text = "+ AJOUTER GENRE",
+                text = s.addGenreBtn,
                 bg = palette.pill,
                 fg = palette.textPrimary,
                 height = 30.dp,
@@ -938,7 +955,7 @@ private fun GenresTabContent(
                         id = newId,
                         apiQuery = "pop",
                         chipLabel = "NEW",
-                        badgeLabel = "NOUVEAU GENRE",
+                        badgeLabel = s.newGenreBadge,
                         enabled = canEnable,
                         order = draftStyles.size
                     )
@@ -946,10 +963,10 @@ private fun GenresTabContent(
                     persistNow(
                         nextStyles = next,
                         changedQueries = if (canEnable) listOf(newId) else emptyList(),
-                        message = if (canEnable) "Genre ajouté et initialisé" else null
+                        message = if (canEnable) s.genreAddedMsg else null
                     )
                     if (!canEnable) {
-                        onError("5 genres actifs max : désactivez-en un pour activer le nouveau.")
+                        onError(s.maxActiveGenresMsg)
                     }
                 }
             )
@@ -972,9 +989,9 @@ private fun GenresTabContent(
                     onClick = {
                         when {
                             style.enabled && enabledPreview.size <= WidgetConfigStore.MIN_ACTIVE_STYLES ->
-                                onError("Gardez au moins 1 genre actif.")
+                                onError(s.minActiveGenresMsg)
                             !style.enabled && enabledPreview.size >= WidgetConfigStore.MAX_ACTIVE_STYLES ->
-                                onError("Maximum 5 genres actifs sur le widget.")
+                                onError(s.maxFiveGenresMsg)
                             else -> {
                                 val next = draftStyles.map {
                                     if (it.id == style.id) it.copy(enabled = !style.enabled) else it
@@ -982,7 +999,11 @@ private fun GenresTabContent(
                                 persistNow(
                                     nextStyles = next,
                                     changedQueries = if (!style.enabled) listOf(style.id) else emptyList(),
-                                    message = if (!style.enabled) "${style.chipLabel} activé" else "${style.chipLabel} désactivé (inspirations conservées)"
+                                    message = if (!style.enabled) {
+                                        String.format(Locale.ROOT, s.genreEnabledFmt, style.chipLabel)
+                                    } else {
+                                        String.format(Locale.ROOT, s.genreDisabledFmt, style.chipLabel)
+                                    }
                                 )
                             }
                         }
@@ -1001,7 +1022,7 @@ private fun GenresTabContent(
                         fontWeight = FontWeight.Bold
                     )
                     CmdText(
-                        text = "Deezer: ${style.apiQuery} · $styleSeedCount/${WidgetConfigStore.MAX_SEEDS_PER_STYLE} insp.",
+                        text = String.format(Locale.ROOT, s.deezerLineFmt, style.apiQuery, styleSeedCount, WidgetConfigStore.MAX_SEEDS_PER_STYLE),
                         color = palette.textMuted,
                         fontSize = 9.sp
                     )
@@ -1059,14 +1080,14 @@ private fun GenresTabContent(
                 Spacer(modifier = Modifier.height(8.dp))
 
                 CmdText(
-                    text = "TEXTE PASTILLE BAS (MAX ${WidgetConfigStore.MAX_CHIP_LABEL_LEN} CAR.)",
+                    text = String.format(Locale.ROOT, s.chipLabelField, WidgetConfigStore.MAX_CHIP_LABEL_LEN),
                     color = palette.textMuted,
                     fontSize = 9.sp
                 )
                 Spacer(modifier = Modifier.height(3.dp))
                 CmdTextInput(
                     value = style.chipLabel,
-                    placeholder = "EX: FR",
+                    placeholder = s.chipPlaceholder,
                     palette = palette,
                     onValueChange = { raw ->
                         val nextChip = raw.uppercase().take(WidgetConfigStore.MAX_CHIP_LABEL_LEN)
@@ -1079,11 +1100,11 @@ private fun GenresTabContent(
                 )
 
                 Spacer(modifier = Modifier.height(7.dp))
-                CmdText(text = "TEXTE BADGE HAUT", color = palette.textMuted, fontSize = 9.sp)
+                CmdText(text = s.badgeLabelField, color = palette.textMuted, fontSize = 9.sp)
                 Spacer(modifier = Modifier.height(3.dp))
                 CmdTextInput(
                     value = style.badgeLabel,
-                    placeholder = "EX: VARIÉTÉ FRANÇAISE",
+                    placeholder = s.badgePlaceholder,
                     palette = palette,
                     onValueChange = { raw ->
                         val nextBadge = raw.take(WidgetConfigStore.MAX_BADGE_LABEL_LEN)
@@ -1098,19 +1119,19 @@ private fun GenresTabContent(
                 Spacer(modifier = Modifier.height(7.dp))
                 Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     CmdText(
-                        text = "TAG / GENRE DEEZER (AUTO-COMPLÉTION)",
+                        text = s.deezerTagField,
                         color = palette.textMuted,
                         fontSize = 9.sp,
                         modifier = Modifier.weight(1f)
                     )
                     if (loadingGenres) {
-                        CmdText(text = "CHARGEMENT...", color = palette.cmdGreenText, fontSize = 8.sp)
+                        CmdText(text = s.loadingShort, color = palette.cmdGreenText, fontSize = 8.sp)
                     }
                 }
                 Spacer(modifier = Modifier.height(3.dp))
                 CmdTextInput(
                     value = style.apiQuery,
-                    placeholder = "Tapez un genre (ex: jazz, electro, chanson...)",
+                    placeholder = s.deezerTagPlaceholder,
                     palette = palette,
                     imeAction = ImeAction.Done,
                     onFocusChanged = { focused ->
@@ -1121,7 +1142,7 @@ private fun GenresTabContent(
                         persistNow(
                             nextStyles = draftStyles,
                             changedQueries = listOf(style.id),
-                            message = "Recommandations initialisées : ${style.apiQuery}"
+                            message = String.format(Locale.ROOT, s.recsInitializedFmt, style.apiQuery)
                         )
                     },
                     onValueChange = { raw ->
@@ -1172,7 +1193,7 @@ private fun GenresTabContent(
                                             persistNow(
                                                 nextStyles = next,
                                                 changedQueries = listOf(style.id),
-                                                message = "Tag Deezer : ${preset.apiQuery}"
+                                                message = String.format(Locale.ROOT, s.deezerTagSelectedFmt, preset.apiQuery)
                                             )
                                         }
                                         .padding(horizontal = 8.dp, vertical = 6.dp),
@@ -1197,7 +1218,7 @@ private fun GenresTabContent(
                 }
 
                 Spacer(modifier = Modifier.height(6.dp))
-                CmdText(text = "PRESETS RAPIDES", color = palette.textMuted, fontSize = 9.sp)
+                CmdText(text = s.quickPresets, color = palette.textMuted, fontSize = 9.sp)
                 Spacer(modifier = Modifier.height(4.dp))
                 Row(
                     modifier = Modifier
@@ -1228,7 +1249,7 @@ private fun GenresTabContent(
                                 persistNow(
                                     nextStyles = next,
                                     changedQueries = listOf(style.id),
-                                    message = "Tag Deezer : ${preset.apiQuery}"
+                                    message = String.format(Locale.ROOT, s.deezerTagSelectedFmt, preset.apiQuery)
                                 )
                             }
                         )
@@ -1238,18 +1259,18 @@ private fun GenresTabContent(
                 Spacer(modifier = Modifier.height(8.dp))
                 if (pendingDeleteId == style.id) {
                     InlineConfirmBar(
-                        label = "[ SUPPRIMER ${style.chipLabel} ? ]",
-                        confirmText = "SUPPRIMER",
+                        label = String.format(Locale.ROOT, s.deleteGenreConfirmFmt, style.chipLabel),
+                        confirmText = s.delete,
                         palette = palette,
                         onCancel = { pendingDeleteId = null },
                         onConfirm = {
                             if (draftStyles.size <= 1) {
-                                onError("Impossible de supprimer le dernier genre.")
+                                onError(s.cannotDeleteLastGenreMsg)
                             } else {
                                 val next = draftStyles.filterNot { it.id == style.id }
-                                    .mapIndexed { i, s -> s.copy(order = i) }
+                                    .mapIndexed { i, st -> st.copy(order = i) }
                                 expandedId = null
-                                persistNow(nextStyles = next, message = "Genre supprimé")
+                                persistNow(nextStyles = next, message = s.genreDeletedMsg)
                             }
                             pendingDeleteId = null
                         }
@@ -1260,7 +1281,7 @@ private fun GenresTabContent(
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         CmdPillButton(
-                            text = "SUPPRIMER",
+                            text = s.delete,
                             bg = palette.pill,
                             fg = palette.danger,
                             modifier = Modifier.weight(1f),
@@ -1268,14 +1289,14 @@ private fun GenresTabContent(
                             fontSize = 9.sp,
                             onClick = {
                                 if (draftStyles.size <= 1) {
-                                    onError("Gardez au moins 1 genre.")
+                                    onError(s.keepOneGenreMsg)
                                 } else {
                                     pendingDeleteId = style.id
                                 }
                             }
                         )
                         CmdPillButton(
-                            text = "FERMER",
+                            text = s.close,
                             bg = palette.pill,
                             fg = palette.textPrimary,
                             modifier = Modifier.weight(1f),
@@ -1292,8 +1313,8 @@ private fun GenresTabContent(
     CmdCard(palette = palette) {
         if (confirmReset) {
             InlineConfirmBar(
-                label = "[ REMETTRE LES 5 GENRES PAR DÉFAUT ? ]",
-                confirmText = "RESET",
+                label = s.resetGenresConfirm,
+                confirmText = s.reset,
                 palette = palette,
                 onCancel = { confirmReset = false },
                 onConfirm = {
@@ -1301,13 +1322,13 @@ private fun GenresTabContent(
                     persistNow(
                         nextStyles = WidgetConfigStore.DEFAULT_STYLES,
                         changedQueries = WidgetConfigStore.DEFAULT_STYLES.map { it.id },
-                        message = "Genres réinitialisés"
+                        message = s.genresResetMsg
                     )
                 }
             )
         } else {
             CmdPillButton(
-                text = "RÉINITIALISER LES GENRES PAR DÉFAUT",
+                text = s.resetDefaultGenresBtn,
                 bg = palette.pill,
                 fg = palette.textMuted,
                 modifier = Modifier.fillMaxWidth(),
@@ -1328,6 +1349,7 @@ private fun SeedsTabContent(
     onUpdateSeeds: (List<SeedTrack>, String?, String) -> Unit,
     onError: (String) -> Unit
 ) {
+    val s = LocalAppStrings.current
     val scope = rememberCoroutineScope()
     val enabledStyles = savedConfig.enabledStyles()
 
@@ -1343,7 +1365,7 @@ private fun SeedsTabContent(
     var batchProgress by remember { mutableStateOf<String?>(null) }
     var pendingRemoveKey by remember { mutableStateOf<String?>(null) }
 
-    val targetLabel = targetStyleId?.let { id -> savedConfig.findStyle(id)?.chipLabel ?: "AUTO" } ?: "AUTO"
+    val targetLabel = targetStyleId?.let { id -> savedConfig.findStyle(id)?.chipLabel ?: s.autoLabel } ?: s.autoLabel
     val targetCount = WidgetConfigStore.seedCountForStyle(savedConfig, targetStyleId)
     val displayedSeeds = remember(savedConfig.seeds, targetStyleId) {
         val base = if (targetStyleId == null) {
@@ -1361,8 +1383,12 @@ private fun SeedsTabContent(
         ) {
             InspirationsSubTab.values().forEach { tab ->
                 val selected = tab == subTab
+                val tabLabel = when (tab) {
+                    InspirationsSubTab.SEEDS -> s.subTabInspirations
+                    InspirationsSubTab.FEEDBACK -> s.subTabFeedback
+                }
                 CmdPillButton(
-                    text = tab.label,
+                    text = tabLabel,
                     bg = if (selected) palette.cmdGreen else palette.pill,
                     fg = if (selected) Color.Black else palette.textMuted,
                     modifier = Modifier.weight(1f),
@@ -1394,23 +1420,23 @@ private fun SeedsTabContent(
     fun runSearch() {
         val q = searchQuery.trim()
         if (q.length < 2) {
-            onError("Tapez au moins 2 caractères.")
+            onError(s.typeMinTwoCharsMsg)
             return
         }
         scope.launch {
             isSearching = true
             searchResults = WidgetConfigStore.searchDeezerTracks(q, limit = 10)
             isSearching = false
-            if (searchResults.isEmpty()) onError("Aucun résultat Deezer pour « $q ».")
+            if (searchResults.isEmpty()) onError(String.format(Locale.ROOT, s.noDeezerResultsFmt, q))
         }
     }
 
     CmdCard(palette = palette) {
         CmdText(
             text = if (targetStyleId == null) {
-                "GENRE CIBLE · AUTO (TOUTES : ${savedConfig.seeds.size})"
+                String.format(Locale.ROOT, s.targetGenreAutoFmt, savedConfig.seeds.size)
             } else {
-                "GENRE CIBLE · $targetLabel ($targetCount / ${WidgetConfigStore.MAX_SEEDS_PER_STYLE})"
+                String.format(Locale.ROOT, s.targetGenreStyleFmt, targetLabel, targetCount, WidgetConfigStore.MAX_SEEDS_PER_STYLE)
             },
             color = palette.textMuted,
             fontSize = 9.sp
@@ -1423,7 +1449,7 @@ private fun SeedsTabContent(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             CmdPillButton(
-                text = "AUTO (${savedConfig.seeds.size})",
+                text = "${s.autoLabel} (${savedConfig.seeds.size})",
                 bg = if (targetStyleId == null) palette.cmdGreen else palette.pill,
                 fg = if (targetStyleId == null) Color.Black else palette.textMuted,
                 height = 28.dp,
@@ -1460,7 +1486,7 @@ private fun SeedsTabContent(
         ) {
             CmdTextInput(
                 value = searchQuery,
-                placeholder = "Artiste ou titre (Deezer)...",
+                placeholder = s.searchTrackPlaceholder,
                 palette = palette,
                 modifier = Modifier.weight(1f),
                 imeAction = ImeAction.Search,
@@ -1484,7 +1510,7 @@ private fun SeedsTabContent(
             horizontalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             CmdPillButton(
-                text = "+ PISTE EN COURS",
+                text = s.addCurrentTrackBtn,
                 bg = palette.pill,
                 fg = palette.cmdGreenText,
                 modifier = Modifier.weight(1f),
@@ -1496,16 +1522,16 @@ private fun SeedsTabContent(
                         nowArtist.isBlank() ||
                         nowArtist == TrackConstants.DEFAULT_ARTIST
                     ) {
-                        onError("Aucune piste en cours détectée.")
+                        onError(s.noCurrentTrackMsg)
                     } else if (!WidgetConfigStore.canAddSeedForStyle(savedConfig, targetStyleId)) {
-                        onError("Limite de ${WidgetConfigStore.MAX_SEEDS_PER_STYLE} inspirations atteinte pour $targetLabel.")
+                        onError(String.format(Locale.ROOT, s.limitReachedFmt, WidgetConfigStore.MAX_SEEDS_PER_STYLE, targetLabel))
                     } else {
                         scope.launch {
                             val match = WidgetConfigStore.searchDeezerTracks("$nowArtist $nowTitle", limit = 1)
                                 .firstOrNull()
                             val key = WidgetConfigStore.buildSeedKey(nowTitle, nowArtist)
                             if (savedConfig.seeds.any { it.key == key }) {
-                                onError("Cette piste est déjà enregistrée.")
+                                onError(s.alreadySavedMsg)
                             } else {
                                 val added = SeedTrack(
                                     key = key,
@@ -1518,7 +1544,7 @@ private fun SeedsTabContent(
                                 onUpdateSeeds(
                                     listOf(added) + savedConfig.seeds,
                                     targetStyleId,
-                                    "Inspiration ajoutée : ${added.title}"
+                                    String.format(Locale.ROOT, s.inspirationAddedFmt, added.title)
                                 )
                             }
                         }
@@ -1526,7 +1552,7 @@ private fun SeedsTabContent(
                 }
             )
             CmdPillButton(
-                text = if (showBatchInput) "FERMER LISTE" else "+ COLLER LISTE",
+                text = if (showBatchInput) s.closeListBtn else s.pasteListBtn,
                 bg = palette.pill,
                 fg = palette.textPrimary,
                 modifier = Modifier.weight(1f),
@@ -1538,7 +1564,7 @@ private fun SeedsTabContent(
 
         if (showBatchInput) {
             Spacer(modifier = Modifier.height(8.dp))
-            CmdText(text = "1 ligne = Artiste - Titre", color = palette.textMuted, fontSize = 9.sp)
+            CmdText(text = s.batchHint, color = palette.textMuted, fontSize = 9.sp)
             Spacer(modifier = Modifier.height(3.dp))
             CmdTextInput(
                 value = batchText,
@@ -1550,7 +1576,7 @@ private fun SeedsTabContent(
             )
             Spacer(modifier = Modifier.height(6.dp))
             CmdPillButton(
-                text = batchProgress ?: "RÉSOUDRE & AJOUTER",
+                text = batchProgress ?: s.resolveAndAddBtn,
                 bg = palette.cmdGreen,
                 fg = Color.Black,
                 modifier = Modifier.fillMaxWidth(),
@@ -1560,12 +1586,12 @@ private fun SeedsTabContent(
                     if (batchProgress != null) return@CmdPillButton
                     val entries = parseBatchLines(batchText)
                     if (entries.isEmpty()) {
-                        onError("Collez au moins une ligne valide.")
+                        onError(s.pasteValidLineMsg)
                         return@CmdPillButton
                     }
                     val remaining = WidgetConfigStore.MAX_SEEDS_PER_STYLE - targetCount
                     if (remaining <= 0) {
-                        onError("Limite de ${WidgetConfigStore.MAX_SEEDS_PER_STYLE} inspirations atteinte pour $targetLabel.")
+                        onError(String.format(Locale.ROOT, s.limitReachedFmt, WidgetConfigStore.MAX_SEEDS_PER_STYLE, targetLabel))
                         return@CmdPillButton
                     }
                     scope.launch {
@@ -1577,11 +1603,11 @@ private fun SeedsTabContent(
                                 skippedQuota++
                                 return@forEachIndexed
                             }
-                            batchProgress = "RECHERCHE ${idx + 1}/${entries.size}..."
+                            batchProgress = String.format(Locale.ROOT, s.batchSearchingFmt, idx + 1, entries.size)
                             val hit = WidgetConfigStore.searchDeezerTracks("$artist $title".trim(), limit = 1)
                                 .firstOrNull()
                             val finalTitle = hit?.title ?: title
-                            val finalArtist = hit?.artist ?: artist.ifBlank { "Inconnu" }
+                            val finalArtist = hit?.artist ?: artist.ifBlank { s.unknownArtist }
                             val key = WidgetConfigStore.buildSeedKey(finalTitle, finalArtist)
                             if (key !in existing) {
                                 existing[key] = SeedTrack(
@@ -1598,11 +1624,13 @@ private fun SeedsTabContent(
                         batchProgress = null
                         batchText = ""
                         showBatchInput = false
-                        val suffix = if (skippedQuota > 0) " ($skippedQuota ignorée(s), max ${WidgetConfigStore.MAX_SEEDS_PER_STYLE}/style)" else ""
+                        val suffix = if (skippedQuota > 0) {
+                            String.format(Locale.ROOT, s.batchIgnoredFmt, skippedQuota, WidgetConfigStore.MAX_SEEDS_PER_STYLE)
+                        } else ""
                         onUpdateSeeds(
                             existing.values.sortedByDescending { it.addedAt },
                             targetStyleId,
-                            "$addedCount inspiration(s) ajoutée(s)$suffix."
+                            String.format(Locale.ROOT, s.batchAddedFmt, addedCount, suffix)
                         )
                     }
                 }
@@ -1614,14 +1642,14 @@ private fun SeedsTabContent(
         CmdCard(palette = palette) {
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 CmdText(
-                    text = "RÉSULTATS DEEZER (${searchResults.size})",
+                    text = String.format(Locale.ROOT, s.deezerResultsFmt, searchResults.size),
                     color = palette.cmdGreenText,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
                 CmdPillButton(
-                    text = "EFFACER",
+                    text = s.clearBtn,
                     bg = palette.pill,
                     fg = palette.textMuted,
                     height = 24.dp,
@@ -1665,10 +1693,10 @@ private fun SeedsTabContent(
                                 onUpdateSeeds(
                                     savedConfig.seeds.filterNot { it.key == key },
                                     existingSeed?.styleId,
-                                    "Inspiration retirée : ${hit.title}"
+                                    String.format(Locale.ROOT, s.inspirationRemovedFmt, hit.title)
                                 )
                             } else if (!WidgetConfigStore.canAddSeedForStyle(savedConfig, targetStyleId)) {
-                                onError("Limite de ${WidgetConfigStore.MAX_SEEDS_PER_STYLE} inspirations atteinte pour $targetLabel.")
+                                onError(String.format(Locale.ROOT, s.limitReachedFmt, WidgetConfigStore.MAX_SEEDS_PER_STYLE, targetLabel))
                             } else {
                                 val seed = SeedTrack(
                                     key = key,
@@ -1681,7 +1709,7 @@ private fun SeedsTabContent(
                                 onUpdateSeeds(
                                     listOf(seed) + savedConfig.seeds,
                                     targetStyleId,
-                                    "Inspiration ajoutée : ${hit.title}"
+                                    String.format(Locale.ROOT, s.inspirationAddedFmt, hit.title)
                                 )
                             }
                         }
@@ -1694,9 +1722,9 @@ private fun SeedsTabContent(
     CmdCard(palette = palette) {
         CmdText(
             text = if (targetStyleId == null) {
-                "INSPIRATIONS · TOUTES (${displayedSeeds.size})"
+                String.format(Locale.ROOT, s.inspirationsAllTitleFmt, displayedSeeds.size)
             } else {
-                "INSPIRATIONS · $targetLabel (${displayedSeeds.size} / ${WidgetConfigStore.MAX_SEEDS_PER_STYLE})"
+                String.format(Locale.ROOT, s.inspirationsStyleTitleFmt, targetLabel, displayedSeeds.size, WidgetConfigStore.MAX_SEEDS_PER_STYLE)
             },
             color = palette.cmdGreenText,
             fontSize = 10.sp,
@@ -1704,9 +1732,9 @@ private fun SeedsTabContent(
         )
         CmdText(
             text = if (targetStyleId == null) {
-                "Toutes tes inspirations (tous genres confondus). Quota AUTO non classé : $targetCount / ${WidgetConfigStore.MAX_SEEDS_PER_STYLE}."
+                String.format(Locale.ROOT, s.inspirationsAllDescFmt, targetCount, WidgetConfigStore.MAX_SEEDS_PER_STYLE)
             } else {
-                "Inspirations enregistrées uniquement pour le genre $targetLabel."
+                String.format(Locale.ROOT, s.inspirationsStyleDescFmt, targetLabel)
             },
             color = palette.textMuted,
             fontSize = 9.sp
@@ -1716,9 +1744,9 @@ private fun SeedsTabContent(
         if (displayedSeeds.isEmpty()) {
             CmdText(
                 text = if (targetStyleId == null) {
-                    "Aucune inspiration enregistrée. Ajoute des morceaux ci-dessus pour orienter les recommandations."
+                    s.inspirationsAllEmpty
                 } else {
-                    "Aucune inspiration pour $targetLabel. Ajoute un morceau ci-dessus pour orienter ce genre."
+                    String.format(Locale.ROOT, s.inspirationsStyleEmptyFmt, targetLabel)
                 },
                 color = palette.textMuted,
                 fontSize = 10.sp,
@@ -1729,22 +1757,22 @@ private fun SeedsTabContent(
                 if (idx > 0) Spacer(modifier = Modifier.height(5.dp))
                 val styleObj = seed.styleId?.let { id -> savedConfig.findStyle(id) }
                 val styleChip = when {
-                    styleObj == null -> "AUTO"
+                    styleObj == null -> s.autoLabel
                     styleObj.enabled -> styleObj.chipLabel
                     else -> "${styleObj.chipLabel} (OFF)"
                 }
 
                 if (pendingRemoveKey == seed.key) {
                     InlineConfirmBar(
-                        label = "[ RETIRER ${seed.title} ? ]",
-                        confirmText = "RETIRER",
+                        label = String.format(Locale.ROOT, s.removeConfirmFmt, seed.title),
+                        confirmText = s.remove,
                         palette = palette,
                         onCancel = { pendingRemoveKey = null },
                         onConfirm = {
                             onUpdateSeeds(
                                 savedConfig.seeds.filterNot { it.key == seed.key },
                                 seed.styleId,
-                                "Inspiration retirée : ${seed.title}"
+                                String.format(Locale.ROOT, s.inspirationRemovedFmt, seed.title)
                             )
                             pendingRemoveKey = null
                         }
@@ -1799,6 +1827,7 @@ private fun FeedbackTracksSection(
     onStatus: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val s = LocalAppStrings.current
     val scope = rememberCoroutineScope()
 
     var items by remember { mutableStateOf<List<FeedbackTrackItem>>(emptyList()) }
@@ -1831,12 +1860,12 @@ private fun FeedbackTracksSection(
                 updated
             }
             val msg = when (nextStatus) {
-                TrackFeedback.LIKED -> "Passé en liké : ${item.title}"
-                TrackFeedback.DISLIKED -> "Passé en disliké : ${item.title}"
+                TrackFeedback.LIKED -> String.format(Locale.ROOT, s.markedLikedFmt, item.title)
+                TrackFeedback.DISLIKED -> String.format(Locale.ROOT, s.markedDislikedFmt, item.title)
                 TrackFeedback.NONE -> if (item.status == TrackFeedback.LIKED) {
-                    "Like retiré : ${item.title}"
+                    String.format(Locale.ROOT, s.likeRemovedFmt, item.title)
                 } else {
-                    "Dislike retiré : ${item.title}"
+                    String.format(Locale.ROOT, s.dislikeRemovedFmt, item.title)
                 }
             }
             onStatus(msg)
@@ -1849,7 +1878,7 @@ private fun FeedbackTracksSection(
             verticalAlignment = Alignment.CenterVertically
         ) {
             CmdText(
-                text = "AVIS WIDGET (${items.size})",
+                text = String.format(Locale.ROOT, s.widgetFeedbackTitleFmt, items.size),
                 color = palette.cmdGreenText,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
@@ -1872,7 +1901,7 @@ private fun FeedbackTracksSection(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             CmdPillButton(
-                text = "TOUS (${items.size})",
+                text = String.format(Locale.ROOT, s.allFilterFmt, items.size),
                 bg = if (filter == FeedbackFilter.ALL) palette.cmdGreen else palette.pill,
                 fg = if (filter == FeedbackFilter.ALL) Color.Black else palette.textMuted,
                 modifier = Modifier.weight(1f),
@@ -1902,7 +1931,7 @@ private fun FeedbackTracksSection(
 
         Spacer(modifier = Modifier.height(5.dp))
         CmdText(
-            text = "Touchez le statut actif pour le retirer, ou l'autre bouton pour inverser.",
+            text = s.feedbackHint,
             color = palette.textMuted,
             fontSize = 9.sp,
             maxLines = 2
@@ -1913,16 +1942,16 @@ private fun FeedbackTracksSection(
         when {
             isLoading -> {
                 CmdText(
-                    text = "Chargement des titres...",
+                    text = s.loadingTracks,
                     color = palette.textMuted,
                     fontSize = 10.sp
                 )
             }
             displayed.isEmpty() -> {
                 val emptyText = when (filter) {
-                    FeedbackFilter.ALL -> "Aucun titre liké ou disliké pour l'instant. Utilisez ♥ ou ✕ sur le widget."
-                    FeedbackFilter.LIKED -> "Aucun titre liké."
-                    FeedbackFilter.DISLIKED -> "Aucun titre disliké."
+                    FeedbackFilter.ALL -> s.feedbackAllEmpty
+                    FeedbackFilter.LIKED -> s.feedbackLikedEmpty
+                    FeedbackFilter.DISLIKED -> s.feedbackDislikedEmpty
                 }
                 CmdText(
                     text = emptyText,
@@ -2017,9 +2046,10 @@ private fun ThemesTabContent(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    val s = LocalAppStrings.current
     val screenWidthDp = LocalConfiguration.current.screenWidthDp.toFloat()
     val previewTitle = nowTitle.takeIf { it.isNotBlank() && it != TrackConstants.DEFAULT_TITLE } ?: "DÉSENCHANTÉE ÇA"
-    val previewArtist = nowArtist.takeIf { it.isNotBlank() && it != TrackConstants.DEFAULT_ARTIST } ?: "Aperçu en direct"
+    val previewArtist = nowArtist.takeIf { it.isNotBlank() && it != TrackConstants.DEFAULT_ARTIST } ?: s.livePreviewArtist
     val accentArgb = savedConfig.themePreset.accentTextArgb
     val progressBmp = remember(accentArgb, savedConfig.showOffDots, savedConfig.dotDensity, screenWidthDp) {
         DotMatrixRenderer.renderProgressBarBitmap(
@@ -2044,7 +2074,7 @@ private fun ThemesTabContent(
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "APERÇU DU THÈME EN DIRECT", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.liveThemePreview, color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(8.dp))
         Column(
             modifier = Modifier
@@ -2060,14 +2090,14 @@ private fun ThemesTabContent(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 CmdText(
-                    text = "● ${savedConfig.themePreset.label}",
+                    text = "● ${AppI18n.themeLabel(savedConfig.themePreset, s)}",
                     color = palette.cmdGreenText,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     modifier = Modifier.weight(1f)
                 )
                 CmdText(
-                    text = savedConfig.dotDensity.label,
+                    text = AppI18n.densityLabel(savedConfig.dotDensity, s),
                     color = palette.textMuted,
                     fontSize = 8.sp
                 )
@@ -2087,7 +2117,7 @@ private fun ThemesTabContent(
             ) {
                 Image(
                     bitmap = progressBmp.asImageBitmap(),
-                    contentDescription = "Aperçu barre de progression",
+                    contentDescription = s.liveThemePreview,
                     contentScale = ContentScale.Fit,
                     filterQuality = FilterQuality.Low,
                     modifier = Modifier
@@ -2106,7 +2136,7 @@ private fun ThemesTabContent(
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "COULEUR D'ACCENT", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.accentColor, color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(7.dp))
         Row(
             modifier = Modifier
@@ -2117,6 +2147,7 @@ private fun ThemesTabContent(
             ThemePreset.values().forEach { preset ->
                 val selected = savedConfig.themePreset == preset
                 val swatch = Color(preset.accentArgb)
+                val themeName = AppI18n.themeLabel(preset, s)
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(9.dp))
@@ -2125,7 +2156,7 @@ private fun ThemesTabContent(
                         .clickable {
                             onUpdateThemeConfig(
                                 savedConfig.copy(themePreset = preset),
-                                "Thème ${preset.label} appliqué au widget."
+                                String.format(Locale.ROOT, s.themeAppliedFmt, themeName)
                             )
                         }
                         .padding(horizontal = 10.dp, vertical = 7.dp),
@@ -2139,7 +2170,7 @@ private fun ThemesTabContent(
                             .background(if (selected) Color.Black else swatch)
                     )
                     CmdText(
-                        text = preset.label,
+                        text = themeName,
                         color = if (selected) Color.Black else palette.textPrimary,
                         fontSize = 9.sp,
                         fontWeight = FontWeight.Bold
@@ -2150,13 +2181,14 @@ private fun ThemesTabContent(
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "MATRICE DE POINTS", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.dotMatrixTitle, color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(7.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             DotDensity.values().forEach { densityOpt ->
                 val selected = savedConfig.dotDensity == densityOpt
+                val densityName = AppI18n.densityLabel(densityOpt, s)
                 CmdPillButton(
-                    text = densityOpt.label,
+                    text = densityName,
                     bg = if (selected) palette.cmdGreen else palette.pill,
                     fg = if (selected) Color.Black else palette.textMuted,
                     modifier = Modifier.weight(1f),
@@ -2165,7 +2197,7 @@ private fun ThemesTabContent(
                     onClick = {
                         onUpdateThemeConfig(
                             savedConfig.copy(dotDensity = densityOpt),
-                            "Densité dot-matrix : ${densityOpt.label}."
+                            String.format(Locale.ROOT, s.dotDensityAppliedFmt, densityName)
                         )
                     }
                 )
@@ -2174,60 +2206,60 @@ private fun ThemesTabContent(
         Spacer(modifier = Modifier.height(7.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             CmdPillButton(
-                text = "POINTS ÉTEINTS ON",
+                text = s.offDotsOn,
                 bg = if (savedConfig.showOffDots) palette.cmdGreen else palette.pill,
                 fg = if (savedConfig.showOffDots) Color.Black else palette.textMuted,
                 modifier = Modifier.weight(1f),
                 height = 30.dp,
                 fontSize = 9.sp,
                 onClick = {
-                    onUpdateThemeConfig(savedConfig.copy(showOffDots = true), "Matrice éteinte affichée.")
+                    onUpdateThemeConfig(savedConfig.copy(showOffDots = true), s.offDotsShownMsg)
                 }
             )
             CmdPillButton(
-                text = "OFF (PUR)",
+                text = s.offDotsPure,
                 bg = if (!savedConfig.showOffDots) palette.cmdGreen else palette.pill,
                 fg = if (!savedConfig.showOffDots) Color.Black else palette.textMuted,
                 modifier = Modifier.weight(1f),
                 height = 30.dp,
                 fontSize = 9.sp,
                 onClick = {
-                    onUpdateThemeConfig(savedConfig.copy(showOffDots = false), "Matrice éteinte masquée.")
+                    onUpdateThemeConfig(savedConfig.copy(showOffDots = false), s.offDotsHiddenMsg)
                 }
             )
         }
         Spacer(modifier = Modifier.height(7.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             CmdPillButton(
-                text = "ACCENTS (É, Ç)",
+                text = s.accentsModeOn,
                 bg = if (savedConfig.preserveDotAccents) palette.cmdGreen else palette.pill,
                 fg = if (savedConfig.preserveDotAccents) Color.Black else palette.textMuted,
                 modifier = Modifier.weight(1f),
                 height = 30.dp,
                 fontSize = 9.sp,
                 onClick = {
-                    onUpdateThemeConfig(savedConfig.copy(preserveDotAccents = true), "Accents dot-matrix activés.")
+                    onUpdateThemeConfig(savedConfig.copy(preserveDotAccents = true), s.accentsOnMsg)
                 }
             )
             CmdPillButton(
-                text = "ASCII (E, C)",
+                text = s.accentsModeOff,
                 bg = if (!savedConfig.preserveDotAccents) palette.cmdGreen else palette.pill,
                 fg = if (!savedConfig.preserveDotAccents) Color.Black else palette.textMuted,
                 modifier = Modifier.weight(1f),
                 height = 30.dp,
                 fontSize = 9.sp,
                 onClick = {
-                    onUpdateThemeConfig(savedConfig.copy(preserveDotAccents = false), "Mode ASCII activé.")
+                    onUpdateThemeConfig(savedConfig.copy(preserveDotAccents = false), s.accentsOffMsg)
                 }
             )
         }
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "PARTAGE RAPIDE (QR CODE & JSON)", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.quickShareTitle, color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(4.dp))
         CmdText(
-            text = "Scanne ou copie ce profil (thème, densité, styles, source lecteur) vers un autre appareil.",
+            text = s.quickShareDesc,
             color = palette.textMuted.copy(alpha = 0.8f),
             fontSize = 9.sp,
             maxLines = 2
@@ -2245,7 +2277,7 @@ private fun ThemesTabContent(
             if (bmp != null) {
                 Image(
                     bitmap = bmp.asImageBitmap(),
-                    contentDescription = "QR code de configuration CTRL_MUSIC",
+                    contentDescription = s.quickShareTitle,
                     contentScale = ContentScale.Fit,
                     filterQuality = FilterQuality.None,
                     modifier = Modifier
@@ -2256,7 +2288,7 @@ private fun ThemesTabContent(
                 )
             } else {
                 CmdText(
-                    text = "Configuration trop volumineuse pour un QR code : utilise COPIER JSON.",
+                    text = s.qrTooLargeMsg,
                     color = palette.textMuted,
                     fontSize = 9.sp,
                     textAlign = TextAlign.Center,
@@ -2267,7 +2299,7 @@ private fun ThemesTabContent(
         Spacer(modifier = Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CmdPillButton(
-                text = "COPIER JSON",
+                text = s.copyJsonBtn,
                 bg = palette.pill,
                 fg = palette.cmdGreenText,
                 modifier = Modifier.weight(1f),
@@ -2276,7 +2308,7 @@ private fun ThemesTabContent(
                 onClick = onCopyConfigJson
             )
             CmdPillButton(
-                text = "COLLER JSON",
+                text = s.pasteJsonBtn,
                 bg = palette.pill,
                 fg = palette.textPrimary,
                 modifier = Modifier.weight(1f),
@@ -2313,21 +2345,22 @@ private fun SystemTabContent(
     onOpenOnboarding: () -> Unit,
     onOpenUserGuide: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     var confirmReset by remember { mutableStateOf(false) }
 
     CmdCard(palette = palette) {
-        CmdText(text = "WIDGET ÉCRAN D'ACCUEIL", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.homeWidgetTitle, color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(4.dp))
         if (listenerEnabled) {
             CmdText(
-                text = "Ajoute CTRL_MUSIC sur ton écran d'accueil, puis étire-le vers le bas pour afficher les 4 pochettes de recommandations.",
+                text = s.homeWidgetDesc,
                 color = palette.textMuted.copy(alpha = 0.8f),
                 fontSize = 9.sp,
                 maxLines = 2
             )
             Spacer(modifier = Modifier.height(7.dp))
             CmdPillButton(
-                text = "+ AJOUTER LE WIDGET SUR L'ACCUEIL",
+                text = s.addWidgetFullBtn,
                 bg = palette.cmdGreen,
                 fg = Color.Black,
                 modifier = Modifier.fillMaxWidth(),
@@ -2337,21 +2370,21 @@ private fun SystemTabContent(
             )
         } else {
             CmdText(
-                text = "● ACCÈS AUX NOTIFICATIONS REQUIS",
+                text = s.notifRequiredTitle,
                 color = palette.danger,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold
             )
             Spacer(modifier = Modifier.height(3.dp))
             CmdText(
-                text = "L'ajout du widget est bloqué tant que l'accès aux notifications n'est pas accordé.",
+                text = s.notifRequiredDesc,
                 color = palette.textMuted.copy(alpha = 0.85f),
                 fontSize = 9.sp,
                 maxLines = 2
             )
             Spacer(modifier = Modifier.height(7.dp))
             CmdPillButton(
-                text = "AUTORISER LES NOTIFICATIONS",
+                text = s.allowNotifBtn,
                 bg = palette.cmdGreen,
                 fg = Color.Black,
                 modifier = Modifier.fillMaxWidth(),
@@ -2363,18 +2396,18 @@ private fun SystemTabContent(
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "ACCÈS AUX NOTIFICATIONS", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.notifAccessTitle, color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(5.dp))
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             CmdText(
-                text = if (listenerEnabled) "● ACTIF (LECTURE DÉTECTÉE)" else "● INACTIF",
+                text = if (listenerEnabled) s.notifActive else s.notifInactive,
                 color = if (listenerEnabled) palette.cmdGreenText else palette.danger,
                 fontSize = 10.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
             CmdPillButton(
-                text = "↻",
+                text = s.syncBtn,
                 bg = palette.pill,
                 fg = palette.textMuted,
                 width = 30.dp,
@@ -2385,7 +2418,7 @@ private fun SystemTabContent(
         }
         Spacer(modifier = Modifier.height(6.dp))
         CmdPillButton(
-            text = "OUVRIR PARAMÈTRES ANDROID",
+            text = s.openAndroidSettingsBtn,
             bg = palette.pill,
             fg = palette.textPrimary,
             modifier = Modifier.fillMaxWidth(),
@@ -2396,18 +2429,18 @@ private fun SystemTabContent(
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "OPTIMISATION BATTERIE", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.batteryTitle, color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(5.dp))
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             CmdText(
-                text = if (batteryOk) "● EXEMPTÉE (ARRIÈRE-PLAN LIBRE)" else "● LIMITÉE (RECOMMANDÉ : EXCLURE)",
+                text = if (batteryOk) s.batteryExempt else s.batteryLimited,
                 color = if (batteryOk) palette.cmdGreenText else palette.danger,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
             CmdPillButton(
-                text = "↻",
+                text = s.syncBtn,
                 bg = palette.pill,
                 fg = palette.textMuted,
                 width = 30.dp,
@@ -2418,14 +2451,14 @@ private fun SystemTabContent(
         }
         Spacer(modifier = Modifier.height(4.dp))
         CmdText(
-            text = "Empêche Android de mettre en pause le suivi temps réel et le rafraîchissement des pochettes.",
+            text = s.batteryDesc,
             color = palette.textMuted.copy(alpha = 0.8f),
             fontSize = 8.sp,
             maxLines = 2
         )
         Spacer(modifier = Modifier.height(6.dp))
         CmdPillButton(
-            text = if (batteryOk) "VOIR RÉGLAGES BATTERIE" else "EXCLURE DE L'OPTIMISATION",
+            text = if (batteryOk) s.viewBatterySettingsBtn else s.excludeBatteryBtn,
             bg = if (batteryOk) palette.pill else palette.cmdGreen,
             fg = if (batteryOk) palette.textPrimary else Color.Black,
             modifier = Modifier.fillMaxWidth(),
@@ -2436,10 +2469,10 @@ private fun SystemTabContent(
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "SERVICES DE STREAMING", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.streamingServicesTitle, color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(4.dp))
         CmdText(
-            text = "Choisis quel(s) service(s) le widget affiche, contrôle et utilise pour lancer les lectures (modifiable aussi depuis l'en-tête du widget).",
+            text = s.streamingServicesDesc,
             color = palette.textMuted.copy(alpha = 0.8f),
             fontSize = 9.sp,
             maxLines = 3
@@ -2448,8 +2481,9 @@ private fun SystemTabContent(
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             PlayerSourceMode.values().forEach { mode ->
                 val selected = savedConfig.playerMode == mode
+                val modeName = AppI18n.playerModeLabel(mode, s)
                 CmdPillButton(
-                    text = mode.label,
+                    text = modeName,
                     bg = if (selected) palette.cmdGreen else palette.pill,
                     fg = if (selected) Color.Black else palette.textMuted,
                     modifier = Modifier.weight(1f),
@@ -2457,7 +2491,11 @@ private fun SystemTabContent(
                     fontSize = 8.sp,
                     onClick = {
                         val nextSet = savedConfig.allowedPackages.ifEmpty { setOf(TrackConstants.YTM_PACKAGE) }
-                        onUpdatePlayerSource(mode, nextSet, "Mode lecteur : ${mode.label}.")
+                        onUpdatePlayerSource(
+                            mode,
+                            nextSet,
+                            String.format(Locale.ROOT, s.playerModeChangedFmt, modeName)
+                        )
                     }
                 )
             }
@@ -2490,7 +2528,7 @@ private fun SystemTabContent(
                                 onUpdatePlayerSource(
                                     PlayerSourceMode.CUSTOM,
                                     next,
-                                    "Lecteurs actifs mis à jour (${next.size})."
+                                    String.format(Locale.ROOT, s.activePlayersUpdatedFmt, next.size)
                                 )
                             }
                         )
@@ -2503,7 +2541,7 @@ private fun SystemTabContent(
             val activeLaunchPkg = savedConfig.effectiveLaunchPackage()
             Spacer(modifier = Modifier.height(8.dp))
             CmdText(
-                text = "LANCEMENT PAR DÉFAUT (SWITCHABLE DANS LE WIDGET)",
+                text = s.defaultLaunchTitle,
                 color = palette.textMuted,
                 fontSize = 8.sp,
                 fontWeight = FontWeight.Bold
@@ -2534,18 +2572,18 @@ private fun SystemTabContent(
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "RAFRAÎCHISSEMENT AUTOMATIQUE", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.autoRefreshTitle, color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(4.dp))
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             CmdText(
-                text = "● ACTIF · TOUTES LES 6H (4G/5G/WI-FI)",
+                text = s.autoRefreshActive,
                 color = palette.cmdGreenText,
                 fontSize = 9.sp,
                 fontWeight = FontWeight.Bold,
                 modifier = Modifier.weight(1f)
             )
             CmdPillButton(
-                text = "↻",
+                text = s.syncBtn,
                 bg = palette.pill,
                 fg = palette.cmdGreenText,
                 width = 30.dp,
@@ -2556,7 +2594,7 @@ private fun SystemTabContent(
         }
         Spacer(modifier = Modifier.height(3.dp))
         CmdText(
-            text = "Aucune restriction Wi-Fi. Se met simplement en pause si la batterie est faible.",
+            text = s.autoRefreshDesc,
             color = palette.textMuted.copy(alpha = 0.8f),
             fontSize = 8.sp,
             maxLines = 2
@@ -2564,7 +2602,7 @@ private fun SystemTabContent(
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "RENDU DOT-MATRIX (APERÇU ACCENTS)", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.dotMatrixPreviewTitle, color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(8.dp))
         Box(
             modifier = Modifier
@@ -2584,7 +2622,7 @@ private fun SystemTabContent(
         Spacer(modifier = Modifier.height(8.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             CmdPillButton(
-                text = "ACCENTS (É, Ç)",
+                text = s.accentsModeOn,
                 bg = if (savedConfig.preserveDotAccents) palette.cmdGreen else palette.pill,
                 fg = if (savedConfig.preserveDotAccents) Color.Black else palette.textMuted,
                 modifier = Modifier.weight(1f),
@@ -2593,7 +2631,7 @@ private fun SystemTabContent(
                 onClick = { onToggleAccents(true) }
             )
             CmdPillButton(
-                text = "ASCII (E, C)",
+                text = s.accentsModeOff,
                 bg = if (!savedConfig.preserveDotAccents) palette.cmdGreen else palette.pill,
                 fg = if (!savedConfig.preserveDotAccents) Color.Black else palette.textMuted,
                 modifier = Modifier.weight(1f),
@@ -2605,17 +2643,17 @@ private fun SystemTabContent(
     }
 
     CmdCard(palette = palette) {
-        CmdText(text = "SAUVEGARDE AUTO (RÉINSTALLATION)", color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.autoBackupTitle, color = palette.textMuted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(5.dp))
         CmdText(
-            text = "● AUTO BACKUP ANDROID ACTIF (GOOGLE DRIVE)",
+            text = s.autoBackupActive,
             color = palette.cmdGreenText,
             fontSize = 9.sp,
             fontWeight = FontWeight.Bold
         )
         Spacer(modifier = Modifier.height(4.dp))
         CmdText(
-            text = "Conserve config, thèmes, genres, inspirations et likes/dislikes. Pour un fichier local garanti même après désinstallation complète :",
+            text = s.autoBackupDesc,
             color = palette.textMuted.copy(alpha = 0.8f),
             fontSize = 8.sp,
             maxLines = 3
@@ -2631,13 +2669,13 @@ private fun SystemTabContent(
                 verticalArrangement = Arrangement.spacedBy(2.dp)
             ) {
                 CmdText(
-                    text = "● MIROIR : ${backupStatus.displayLabel}/${BackupSyncManager.BACKUP_FILE_NAME}",
+                    text = String.format(Locale.ROOT, s.mirrorLabelFmt, backupStatus.displayLabel, BackupSyncManager.BACKUP_FILE_NAME),
                     color = palette.cmdGreenText,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold
                 )
                 CmdText(
-                    text = backupStatus.formattedLastSync(),
+                    text = backupStatus.formattedLastSync(s),
                     color = palette.textMuted,
                     fontSize = 8.sp
                 )
@@ -2645,7 +2683,7 @@ private fun SystemTabContent(
             Spacer(modifier = Modifier.height(6.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 CmdPillButton(
-                    text = "SAUVER",
+                    text = s.saveBtn,
                     bg = palette.cmdGreen,
                     fg = Color.Black,
                     modifier = Modifier.weight(1f),
@@ -2654,7 +2692,7 @@ private fun SystemTabContent(
                     onClick = onSyncBackupNow
                 )
                 CmdPillButton(
-                    text = "RESTAURER",
+                    text = s.restoreBtn,
                     bg = palette.pill,
                     fg = palette.textPrimary,
                     modifier = Modifier.weight(1f),
@@ -2666,7 +2704,7 @@ private fun SystemTabContent(
             Spacer(modifier = Modifier.height(5.dp))
             Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
                 CmdPillButton(
-                    text = "CHANGER DOSSIER",
+                    text = s.changeFolderBtn,
                     bg = palette.pill,
                     fg = palette.textMuted,
                     modifier = Modifier.weight(1f),
@@ -2675,7 +2713,7 @@ private fun SystemTabContent(
                     onClick = onPickBackupFolder
                 )
                 CmdPillButton(
-                    text = "DÉSACTIVER",
+                    text = s.disableBtn,
                     bg = palette.pill,
                     fg = palette.danger,
                     modifier = Modifier.weight(1f),
@@ -2686,7 +2724,7 @@ private fun SystemTabContent(
             }
         } else {
             CmdPillButton(
-                text = "CHOISIR UN DOSSIER MIROIR AUTO",
+                text = s.pickMirrorFolderBtn,
                 bg = palette.cmdGreen,
                 fg = Color.Black,
                 modifier = Modifier.fillMaxWidth(),
@@ -2696,11 +2734,11 @@ private fun SystemTabContent(
             )
         }
         Spacer(modifier = Modifier.height(8.dp))
-        CmdText(text = "EXPORT / IMPORT MANUEL", color = palette.textMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
+        CmdText(text = s.manualBackupTitle, color = palette.textMuted, fontSize = 8.sp, fontWeight = FontWeight.Bold)
         Spacer(modifier = Modifier.height(5.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             CmdPillButton(
-                text = "EXPORTER JSON",
+                text = s.exportJsonBtn,
                 bg = palette.pill,
                 fg = palette.textPrimary,
                 modifier = Modifier.weight(1f),
@@ -2709,7 +2747,7 @@ private fun SystemTabContent(
                 onClick = onExportJson
             )
             CmdPillButton(
-                text = "IMPORTER JSON",
+                text = s.importJsonBtn,
                 bg = palette.pill,
                 fg = palette.textPrimary,
                 modifier = Modifier.weight(1f),
@@ -2721,8 +2759,8 @@ private fun SystemTabContent(
         Spacer(modifier = Modifier.height(8.dp))
         if (confirmReset) {
             InlineConfirmBar(
-                label = "[ TOUT RÉINITIALISER (GENRES + INSPIRATIONS) ? ]",
-                confirmText = "RESET",
+                label = s.resetAllConfirm,
+                confirmText = s.reset,
                 palette = palette,
                 onCancel = { confirmReset = false },
                 onConfirm = {
@@ -2732,7 +2770,7 @@ private fun SystemTabContent(
             )
         } else {
             CmdPillButton(
-                text = "RÉINITIALISER LA CONFIGURATION",
+                text = s.resetConfigBtn,
                 bg = palette.pill,
                 fg = palette.danger,
                 modifier = Modifier.fillMaxWidth(),
@@ -2743,7 +2781,7 @@ private fun SystemTabContent(
         }
         Spacer(modifier = Modifier.height(6.dp))
         CmdPillButton(
-            text = "RELANCER LE GUIDE DE DÉMARRAGE",
+            text = s.restartOnboardingBtn,
             bg = palette.pill,
             fg = palette.cmdGreenText,
             modifier = Modifier.fillMaxWidth(),
@@ -2753,7 +2791,7 @@ private fun SystemTabContent(
         )
         Spacer(modifier = Modifier.height(6.dp))
         CmdPillButton(
-            text = "COMMENT ÇA MARCHE (HORS-LIGNE)",
+            text = s.howItWorksOffline,
             bg = palette.cmdGreen,
             fg = Color.Black,
             modifier = Modifier.fillMaxWidth(),
@@ -2859,6 +2897,7 @@ private fun InlineConfirmBar(
     onCancel: () -> Unit,
     onConfirm: () -> Unit
 ) {
+    val s = LocalAppStrings.current
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -2870,7 +2909,7 @@ private fun InlineConfirmBar(
         CmdText(text = label, color = palette.cmdGreenText, fontSize = 10.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, maxLines = 2)
         Spacer(modifier = Modifier.height(7.dp))
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            CmdPillButton(text = "ANNULER", bg = Color(0xFF262626), fg = palette.textMuted, modifier = Modifier.weight(1f), height = 32.dp, fontSize = 10.sp, onClick = onCancel)
+            CmdPillButton(text = s.cancel, bg = Color(0xFF262626), fg = palette.textMuted, modifier = Modifier.weight(1f), height = 32.dp, fontSize = 10.sp, onClick = onCancel)
             CmdPillButton(text = confirmText, bg = palette.cmdGreen, fg = Color.Black, modifier = Modifier.weight(1f), height = 32.dp, fontSize = 10.sp, onClick = onConfirm)
         }
     }
