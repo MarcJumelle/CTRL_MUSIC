@@ -128,6 +128,14 @@ class FeatureIntegrityTest {
 
         val onboarding = readAppFile("src/main/java/com/ytm/cmdwidget/OnboardingFlow.kt")
         assertTrue(onboarding.contains("LanguageSwitcherButton"))
+
+        val autoService = readAppFile("src/main/java/com/ytm/cmdwidget/CtrlMusicAutoService.kt")
+        assertTrue(autoService.contains("resolveYoutubeVideoId"))
+        assertTrue(autoService.contains("awaitBackgroundPlaybackStart"))
+        assertTrue(autoService.contains("renderAutoTileIcon"))
+        assertTrue(File(resolveAppDir(), "src/main/res/drawable/ic_auto_music.xml").exists())
+        assertTrue(File(resolveAppDir(), "src/main/res/drawable/ic_auto_radio.xml").exists())
+        assertTrue(File(resolveAppDir(), "src/main/res/drawable/ic_auto_refresh.xml").exists())
     }
 
     @Test

@@ -1176,7 +1176,7 @@ private fun openBrowserFallback(
     }.isSuccess
 }
 
-private fun normalizeTrackLabel(raw: String?): String =
+internal fun normalizeTrackLabel(raw: String?): String =
     raw.orEmpty().trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
 
 private fun titlesMatch(actual: String, target: String): Boolean {
@@ -1184,7 +1184,7 @@ private fun titlesMatch(actual: String, target: String): Boolean {
     return actual == target || actual.contains(target) || target.contains(actual)
 }
 
-private suspend fun awaitBackgroundPlaybackStart(
+internal suspend fun awaitBackgroundPlaybackStart(
     controller: MediaController,
     baselineTitle: String,
     targetTitle: String,
