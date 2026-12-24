@@ -39,6 +39,7 @@ class FeatureIntegrityTest {
             "android:name=\".CtrlMusicTileService\"",
             "android:name=\".CtrlMusicAutoService\"",
             "android:name=\"com.google.android.gms.car.application\"",
+            "android:appCategory=\"audio\"",
             "android:allowBackup=\"true\"",
             "android:fullBackupContent=\"@xml/backup_rules\"",
             "android:dataExtractionRules=\"@xml/data_extraction_rules\"",
